@@ -6,6 +6,9 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import com.ridedeck.app.data.HelmetBatteryState
@@ -274,6 +277,7 @@ fun MapScreen(
     val ui by nav.ui.collectAsStateWithLifecycle()
     var interactionTick by remember { mutableIntStateOf(0) }
     var minimized by remember { mutableStateOf(false) }
+    var headingUp by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(interactionTick, ui.navigating, autoMinimizeSec) {
         if (!ui.navigating || autoMinimizeSec <= 0) {
             minimized = false
@@ -353,11 +357,12 @@ fun MapScreen(
         zoom = camZoom,
         tilt = camTilt,
         padTopFraction = 0.28,
-        padLeftFraction = if (ui.navigating) 0.14 else 0.0,
+        padLeftFraction = if (ui.navigating) 0.22 else 0.0,
         maxFps = if (lowPower) LOW_POWER_FPS else fullFps,
         route = ui.route.takeIf { ui.navigating },
         progressIndex = ui.progressIndex,
         progressFraction = ui.progressFraction,
+        headingUp = headingUp,
     )
 
     LaunchedEffect(styleReady, me.fixAtMs, ui.navigating) {
@@ -631,9 +636,10 @@ fun MapScreen(
 
         Column(
             modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.End,
         ) {
+            // Row 1: Helmet Battery Pill + Close Button
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -648,19 +654,47 @@ fun MapScreen(
                 }
                 RoundIconButton(Icons.Rounded.Close, stringResource(R.string.message_dismiss), onClick = onClose)
             }
-            if (!ui.arrived && (fuelCoffeeDetourEnabled || reserveLow)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (!minimized && reserveLow && remainingFuelKm != null) {
+            // Row 2: Glowing Fuel Range Pill + Gas Station Button (shrinks with timeout to show only range glow)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (remainingFuelKm != null) {
+                    val fuelColor = when {
+                        remainingFuelKm > 100 -> Color(0xFF30D158)
+                        remainingFuelKm >= 50 -> Color(0xFFFF9F0A)
+                        else -> Color(0xFFFF453A)
+                    }
+                    val fuelBg = when {
+                        remainingFuelKm > 100 -> Color(0x3330D158)
+                        remainingFuelKm >= 50 -> Color(0x33FF9F0A)
+                        else -> Color(0x4DFF453A)
+                    }
+                    if (minimized) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(Color(0xD9D97706))
-                                .border(1.dp, Color(0xFFFBBF24), RoundedCornerShape(50))
+                                .background(fuelBg)
+                                .border(1.5.dp, fuelColor, RoundedCornerShape(50))
                                 .clickable { if (fuel.visible) nav.closeFuel() else nav.findFuel() }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = "Fuel • $remainingFuelKm km",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(fuelBg)
+                                .border(1.5.dp, fuelColor, RoundedCornerShape(50))
+                                .clickable { if (fuel.visible) nav.closeFuel() else nav.findFuel() }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
                             Text(
                                 text = "Fuel • $remainingFuelKm km",
@@ -671,35 +705,19 @@ fun MapScreen(
                             )
                         }
                     }
-                    if (minimized && remainingFuelKm != null) {
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(28.dp))
-                                .background(Color(0xD9161922))
-                                .border(1.dp, if (reserveLow) Color(0xFFF59E0B) else Color(0x38FFFFFF), RoundedCornerShape(28.dp))
-                                .clickable { if (fuel.visible) nav.closeFuel() else nav.findFuel() }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LocalGasStation,
-                                contentDescription = stringResource(R.string.fuel_title),
-                                tint = if (reserveLow) Color(0xFFFBBF24) else Color.White,
-                                modifier = Modifier.size(22.dp),
-                            )
-                            Text(
-                                text = "$remainingFuelKm km",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1,
-                            )
-                        }
-                    } else {
-                        RoundIconButton(Icons.Rounded.LocalGasStation, stringResource(R.string.fuel_title), onClick = { if (fuel.visible) nav.closeFuel() else nav.findFuel() })
-                    }
                 }
+                RoundIconButton(
+                    icon = Icons.Rounded.LocalGasStation,
+                    description = stringResource(R.string.fuel_title),
+                    onClick = { if (fuel.visible) nav.closeFuel() else nav.findFuel() },
+                )
             }
+            // Rotation toggle button (Heading-Up vs North-Up)
+            RoundIconButton(
+                icon = if (headingUp) Icons.Rounded.Navigation else Icons.Rounded.Explore,
+                description = if (headingUp) "Heading up" else "North up",
+                onClick = { headingUp = !headingUp },
+            )
             if (ui.navigating) {
                 RoundIconButton(Icons.Rounded.ZoomOutMap, stringResource(R.string.map_overview), onClick = { overview = !overview })
             }
@@ -714,7 +732,7 @@ fun MapScreen(
             if (rainTouchLockEnabled) {
                 RoundIconButton(
                     icon = if (rainLocked) Icons.Rounded.Lock else Icons.Rounded.WaterDrop,
-                    label = "Rain touch lock",
+                    description = "Rain touch lock",
                     onClick = onToggleRainLock,
                 )
             }
@@ -886,9 +904,7 @@ internal const val ME_ARROW_IMAGE = "me-arrow"
 private fun GlassPanel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xE6101114))
-            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(22.dp))
+            .liquidGlass(22)
             .padding(14.dp)
     ) { content() }
 }
@@ -912,24 +928,37 @@ internal fun SearchPanel(
 ) {
     GlassPanel(Modifier.fillMaxWidth().testTag("map-search-panel")) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // The query is typed on the app's own keyboard; this box just shows it and opens the keyboard.
             Row(
                 modifier = Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
-                    .hapticClickable(enabled = !locked, onClick = onFocus).padding(horizontal = 14.dp),
+                    .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Rounded.Search, null, tint = DeckColors.Gray, modifier = Modifier.size(26.dp))
                 Box(modifier = Modifier.padding(start = 10.dp).weight(1f)) {
-                    if (ui.query.isEmpty()) Text(stringResource(R.string.where_to), fontSize = 20.sp, color = DeckColors.Gray, maxLines = 1)
-                    else Text(ui.query + if (typing) "▏" else "", fontSize = 20.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = ui.query,
+                        onValueChange = { q -> onSuggestion(q) },
+                        enabled = !locked,
+                        singleLine = true,
+                        textStyle = TextStyle(fontSize = 20.sp, color = Color.White),
+                        decorationBox = { innerTextField ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (ui.query.isEmpty()) {
+                                    Text(stringResource(R.string.where_to), fontSize = 20.sp, color = DeckColors.Gray)
+                                }
+                                innerTextField()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 if (ui.query.isNotEmpty()) {
                     Box(
-                        modifier = Modifier.padding(start = 8.dp).height(64.dp).clip(RoundedCornerShape(14.dp))
+                        modifier = Modifier.padding(start = 8.dp).height(50.dp).clip(RoundedCornerShape(14.dp))
                             .background(if (locked) DeckColors.Gray else DeckColors.Blue)
-                            .pressClickable(enabled = !locked, onClick = onSearch).padding(horizontal = 22.dp),
+                            .pressClickable(enabled = !locked, onClick = onSearch).padding(horizontal = 18.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text(stringResource(R.string.search), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                    ) { Text(stringResource(R.string.search), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White) }
                 }
             }
             // The query stays pinned; one lazy list below it keeps large result sets cheap and scrollable.

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">RideDeck</string>
+    <string name="app_name">RideSync</string>
     <string name="call_incoming">Gelen arama</string>
     <string name="settings_title">Ayarlar</string>
     <string name="overlay_title">Hız şeridi (diğer uygulamaların üstünde)</string>

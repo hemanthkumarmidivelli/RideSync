@@ -241,16 +241,26 @@ fun cappedSp(base: Float, maxScale: Float = 1.15f): TextUnit {
     return (base * (maxScale / fontScale).coerceAtMost(1f)).sp
 }
 
-fun Modifier.card(shape: Int = 28): Modifier = composed {
+fun Modifier.liquidGlass(shape: Int = 28): Modifier = composed {
     val palette = LocalDeckPalette.current
     val rounded = RoundedCornerShape(shape.dp)
     val specularBorder = Brush.verticalGradient(
         listOf(
-            if (palette.isDay) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.34f),
+            if (palette.isDay) Color.White.copy(alpha = 0.95f) else Color.White.copy(alpha = 0.65f),
+            if (palette.isDay) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.20f),
             palette.border,
         )
     )
+    val glassBg = Brush.verticalGradient(
+        listOf(
+            if (palette.isDay) Color(0xF8FFFFFF) else Color(0x591C212B),
+            if (palette.isDay) Color(0xE6FFFFFF) else Color(0x40151922),
+            if (palette.isDay) Color(0xD9E2E8F0) else Color(0x330A0F1E),
+        )
+    )
     clip(rounded)
-        .background(Brush.verticalGradient(listOf(palette.glassTop, palette.glassBottom)))
+        .background(glassBg)
         .border(1.dp, specularBorder, rounded)
 }
+
+fun Modifier.card(shape: Int = 28): Modifier = liquidGlass(shape)

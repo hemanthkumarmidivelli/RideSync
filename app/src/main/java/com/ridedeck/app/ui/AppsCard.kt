@@ -27,6 +27,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,7 +49,18 @@ private fun AppIcon(pkg: String, sizeDp: Int) {
         }
     }
     val b = bitmap
-    if (b != null) Image(b, null, modifier = Modifier.size(sizeDp.dp)) else Box(Modifier.size(sizeDp.dp))
+    val shape = RoundedCornerShape(16.dp)
+    if (b != null) {
+        Image(
+            b,
+            null,
+            modifier = Modifier.size(sizeDp.dp).clip(shape).border(1.dp, Color(0x33FFFFFF), shape),
+        )
+    } else {
+        Box(
+            Modifier.size(sizeDp.dp).clip(shape).background(DeckColors.PanelHigh).border(1.dp, Color(0x26FFFFFF), shape),
+        )
+    }
 }
 
 /** Dashboard card: the pinned apps in one scrolling row, so a messenger or a video app is one tap away.
@@ -62,12 +76,23 @@ fun AppsCard(
     val pm = context.packageManager
     val shown = remember(pinned) { pinned.filter { pm.getLaunchIntentForPackage(it) != null } }
     Box(
-        modifier = modifier.clip(RoundedCornerShape(28.dp)).background(DeckColors.Card),
+        modifier = modifier.card(),
         contentAlignment = Alignment.Center,
     ) {
         if (shown.isEmpty()) {
+            val shape = RoundedCornerShape(18.dp)
+            val color = DeckColors.Gray
             Box(
-                modifier = Modifier.size(72.dp).clip(CircleShape).background(DeckColors.Blue).hapticClickable(haptic = RideHaptic.Select, onClick = onSettings),
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(shape)
+                    .border(1.dp, Color(0x33FFFFFF), shape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(lerp(color, Color.White, 0.34f), color, lerp(color, Color.Black, 0.14f)),
+                        ),
+                    )
+                    .hapticClickable(haptic = RideHaptic.Select, onClick = onSettings),
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.Settings, stringResource(R.string.apps_settings), tint = Color.White, modifier = Modifier.size(36.dp)) }
         } else {

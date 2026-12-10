@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import com.ridedeck.app.data.BluetoothHelmetBatteryRepository
 import com.ridedeck.app.data.ContrastMode
 import com.ridedeck.app.data.FuelRangeMath
+import com.ridedeck.app.data.Geo
 import com.ridedeck.app.data.GeoPoint
 import com.ridedeck.app.data.GpxExporter
 import com.ridedeck.app.data.GpxPoint
@@ -119,6 +120,7 @@ data class RiderProState(
     val selectedHelmetName: String? = null,
     val helmetTapAction: HelmetTapAction = HelmetTapAction.ONLY_WHEN_DISCONNECTED,
     val mapAutoMinimizeSec: Int = 15,
+    val speedometerNeedleEnabled: Boolean = true,
     val speedLimitHaloEnabled: Boolean = true,
     val tunnelSunlightContrastEnabled: Boolean = true,
     val autoParkPinEnabled: Boolean = true,
@@ -154,7 +156,9 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     val leanSensor = LeanSensorRepository(app)
     val callReply = CallReplyHelper(app)
     private val gpxPoints = mutableListOf<GpxPoint>()
-    private var lastFuelOdoKm: Float = 0f
+    private var lastGeoPoint: GeoPoint? = null
+    private var lastRideDistanceM: Double = 0.0
+    private var pendingFuelOdoDeltaKm: Float = 0f
 
     val riderPro = MutableStateFlow(loadRiderProState(rainLocked = false))
 
@@ -162,7 +166,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         context = app,
         scope = viewModelScope,
         onHelmetDisconnectedAfterRide = {
-            if (Prefs.autoParkPinEnabled(app) && rideTracking.session.state.value.distanceM > 100.0) {
+            if (Prefs.autoParkPinEnabled(app) && (lastRideDistanceM > 100.0 || rideTracking.session.state.value.running)) {
                 val loc = location.state.value
                 if (loc.fixAtMs > 0L) {
                     Prefs.setParkedBike(app, loc.lat, loc.lon, System.currentTimeMillis())
@@ -202,6 +206,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
             selectedHelmetName = Prefs.selectedHelmetName(ctx),
             helmetTapAction = Prefs.helmetTapAction(ctx),
             mapAutoMinimizeSec = Prefs.mapAutoMinimizeSec(ctx),
+            speedometerNeedleEnabled = Prefs.speedometerNeedleEnabled(ctx),
             speedLimitHaloEnabled = Prefs.speedLimitHaloEnabled(ctx),
             tunnelSunlightContrastEnabled = Prefs.tunnelSunlightContrastEnabled(ctx),
             autoParkPinEnabled = Prefs.autoParkPinEnabled(ctx),
@@ -246,6 +251,7 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun setHelmetTapAction(action: HelmetTapAction) { Prefs.setHelmetTapAction(getApplication(), action); refreshRiderPro() }
     fun setMapAutoMinimizeSec(sec: Int) { Prefs.setMapAutoMinimizeSec(getApplication(), sec); refreshRiderPro() }
+    fun setSpeedometerNeedleEnabled(on: Boolean) { Prefs.setSpeedometerNeedleEnabled(getApplication(), on); refreshRiderPro() }
     fun setSpeedLimitHaloEnabled(on: Boolean) { Prefs.setSpeedLimitHaloEnabled(getApplication(), on); refreshRiderPro() }
     fun setTunnelSunlightContrastEnabled(on: Boolean) { Prefs.setTunnelSunlightContrastEnabled(getApplication(), on); refreshRiderPro() }
     fun setAutoParkPinEnabled(on: Boolean) { Prefs.setAutoParkPinEnabled(getApplication(), on); refreshRiderPro() }
@@ -568,31 +574,44 @@ class DashboardViewModel(app: Application) : AndroidViewModel(app) {
         refreshRiderPro()
         viewModelScope.launch {
             rideTracking.session.state.collect { session ->
-                val riding = session.distanceM > 0.0 || nav.ui.value.navigating
+                val riding = session.running || nav.ui.value.navigating
                 leanSensor.setRiding(riding)
                 if (!riding) {
                     callReply.resetRide()
-                    lastFuelOdoKm = 0f
-                } else {
-                    val tripKm = (session.distanceM / 1000.0).toFloat()
-                    val delta = (tripKm - lastFuelOdoKm).coerceAtLeast(0f)
-                    if (delta >= 0.05f) {
-                        lastFuelOdoKm = tripKm
-                        val ctx = getApplication<Application>()
-                        val newOdo = Prefs.cumulativeOdometerKm(ctx) + delta
-                        Prefs.setCumulativeOdometerKm(ctx, newOdo)
-                        val newFuel = FuelRangeMath.deductFuelForDistance(
-                            Prefs.currentFuelLiters(ctx), delta, Prefs.averageMileageKmPerL(ctx), Prefs.tankMaxCapacityLiters(ctx)
-                        )
-                        Prefs.setCurrentFuelLiters(ctx, newFuel)
-                        refreshRiderPro()
-                    }
+                    lastRideDistanceM = 0.0
+                    lastGeoPoint = null
+                    pendingFuelOdoDeltaKm = 0f
                 }
             }
         }
         viewModelScope.launch {
             location.state.collect { loc ->
-                if (riderPro.value.gpxExportEnabled && loc.fixAtMs > 0L) {
+                if (loc.fixAtMs <= 0L) return@collect
+                val currentPoint = GeoPoint(loc.lat, loc.lon)
+                val ridingNow = rideTracking.session.state.value.running || nav.ui.value.navigating || loc.speedKmh > 3
+                if (ridingNow) {
+                    val prev = lastGeoPoint
+                    if (prev != null) {
+                        val stepM = Geo.distance(prev, currentPoint)
+                        if (stepM in 0.5..500.0) {
+                            lastRideDistanceM += stepM
+                            pendingFuelOdoDeltaKm += (stepM / 1000.0).toFloat()
+                            if (pendingFuelOdoDeltaKm >= 0.05f) {
+                                val delta = pendingFuelOdoDeltaKm
+                                pendingFuelOdoDeltaKm = 0f
+                                val ctx = getApplication<Application>()
+                                Prefs.setCumulativeOdometerKm(ctx, Prefs.cumulativeOdometerKm(ctx) + delta)
+                                val newFuel = FuelRangeMath.deductFuelForDistance(
+                                    Prefs.currentFuelLiters(ctx), delta, Prefs.averageMileageKmPerL(ctx), Prefs.tankMaxCapacityLiters(ctx)
+                                )
+                                Prefs.setCurrentFuelLiters(ctx, newFuel)
+                                refreshRiderPro()
+                            }
+                        }
+                    }
+                    lastGeoPoint = currentPoint
+                }
+                if (riderPro.value.gpxExportEnabled) {
                     val last = gpxPoints.lastOrNull()
                     if (last == null || loc.fixAtMs - last.timestampMs >= 3_000L) {
                         gpxPoints.add(GpxPoint(loc.lat, loc.lon, System.currentTimeMillis()))

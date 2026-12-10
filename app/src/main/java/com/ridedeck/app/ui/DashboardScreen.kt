@@ -378,6 +378,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                         state = mediaState,
                         media = vm.media,
                         onGrantAccess = { context.openSettingsAction(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
+                        onClose = { showNowPlaying = false },
                         modifier = m,
                     )
                 } else if (target == DeckScreen.MAP) {
@@ -434,6 +435,7 @@ fun DashboardScreen(vm: DashboardViewModel) {
                             helmetTapAction = riderPro.helmetTapAction,
                             onHelmetTap = { vm.helmetBattery.connectSelectedHelmet() },
                             bikeName = riderPro.bikeName,
+                            speedometerNeedle = riderPro.speedometerNeedleEnabled,
                             speedLimitHaloEnabled = riderPro.speedLimitHaloEnabled,
                             leanAngleDeg = if (riderPro.leanAngleEnabled) leanState.currentDeg else null,
                             maintenanceDueKm = maintBadgeKm,
@@ -614,6 +616,9 @@ fun DashboardScreen(vm: DashboardViewModel) {
                                     ),
                                     onSelect = { idx -> vm.setMapAutoMinimizeSec(listOf(10, 15, 0)[idx]) },
                                 )
+                            },
+                            {
+                                ToggleRow(ToggleItem(stringResource(R.string.speedometer_needle_title), stringResource(R.string.speedometer_needle_desc), riderPro.speedometerNeedleEnabled, onChange = vm::setSpeedometerNeedleEnabled))
                             },
                             {
                                 ToggleRow(ToggleItem("Peripheral Speed-Limit Halo", "Pulse amber/red border around Speedometer when exceeding speed limit.", riderPro.speedLimitHaloEnabled, onChange = vm::setSpeedLimitHaloEnabled))

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">RideDeck</string>
+    <string name="app_name">RideSync</string>
     <string name="call_incoming">Incoming call</string>
     <string name="settings_title">Settings</string>
     <string name="overlay_title">Speed strip (over other apps)</string>

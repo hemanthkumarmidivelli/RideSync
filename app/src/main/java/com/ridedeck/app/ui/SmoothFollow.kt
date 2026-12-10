@@ -55,6 +55,7 @@ internal fun SmoothFollow(
     route: Route? = null,
     progressIndex: Int = 0,
     progressFraction: Double = 0.0,
+    headingUp: Boolean = true,
 ) {
     val compass = rememberCompassHeading()
     val latestMe by rememberUpdatedState(me)
@@ -110,10 +111,12 @@ internal fun SmoothFollow(
                 // Riding: follow the smoothed 35m road chord when snapped on route so micro-node kinks
                 // never twist the navigation chevron crooked relative to the road or chase camera.
                 val moving = latestMe.speedKmh >= COMPASS_BELOW_KMH && latestMe.bearing != null
-                val targetHeading = if (moving && shown.onRoute && shown.roadBearing != null) {
+                val targetHeading = if (!headingUp) {
+                    0.0
+                } else if (moving && shown.onRoute && shown.roadBearing != null) {
                     shown.roadBearing
                 } else {
-                    f.bearing
+                    compass.value?.toDouble() ?: latestMe.bearing?.toDouble() ?: f.bearing
                 }
                 val dtS = if (lastFrameNs > 0L) ((now - lastFrameNs) / 1e9).coerceIn(0.0, 0.25) else 0.0
                 lastFrameNs = now

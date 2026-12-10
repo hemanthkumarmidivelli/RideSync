@@ -71,8 +71,8 @@ fun Dock(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxHeight()
-            .width(96.dp)
-            .padding(vertical = 4.dp)
+            .width(80.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
             .clip(capsuleShape)
             .background(Brush.verticalGradient(listOf(palette.glassTop, palette.glassBottom)))
             .border(1.dp, capsuleBorder, capsuleShape)
@@ -88,10 +88,10 @@ fun Dock(
                 verticalArrangement = Arrangement.spacedBy(gap),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                DockTile(Icons.Rounded.Navigation, DeckColors.Blue, tile, onNavigation, active == DockTab.NAV, label = stringResource(R.string.nav_title))
-                DockTile(Icons.Rounded.MusicNote, DeckColors.Red, tile, onMusic, active == DockTab.MUSIC, label = stringResource(R.string.dock_music))
+                DockTile(Icons.Rounded.Navigation, Color(0xFF007AFF), tile, onNavigation, active == DockTab.NAV, label = stringResource(R.string.nav_title))
+                DockTile(Icons.Rounded.MusicNote, Color(0xFFFF3B30), tile, onMusic, active == DockTab.MUSIC, label = stringResource(R.string.dock_music))
                 DockTile(Icons.Rounded.Call, Color(0xFF34C759), tile, onPhone, active == DockTab.PHONE, label = stringResource(R.string.perm_phone))
-                DockTile(Icons.Rounded.Settings, DeckColors.Gray, tile, onSettings, active == DockTab.SETTINGS, label = stringResource(R.string.apps_settings))
+                DockTile(Icons.Rounded.Settings, Color(0xFF8E8E93), tile, onSettings, active == DockTab.SETTINGS, label = stringResource(R.string.apps_settings))
                 if (rainTouchLockEnabled) {
                     RainLockDockButton(
                         locked = rainLocked,

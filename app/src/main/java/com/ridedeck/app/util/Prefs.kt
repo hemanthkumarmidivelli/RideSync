@@ -320,6 +320,12 @@ object Prefs {
     }
 
     // Rider Pro Features (strictly gated)
+    fun speedometerNeedleEnabled(context: Context): Boolean =
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("pro_speedometer_needle", true)
+    fun setSpeedometerNeedleEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit { putBoolean("pro_speedometer_needle", enabled) }
+    }
+
     fun speedLimitHaloEnabled(context: Context): Boolean =
         context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean("pro_speed_halo", true)
     fun setSpeedLimitHaloEnabled(context: Context, enabled: Boolean) {

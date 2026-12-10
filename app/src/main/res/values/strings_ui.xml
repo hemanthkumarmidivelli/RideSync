@@ -46,4 +46,6 @@
     <string name="marker_color_white">White</string>
     <string name="marker_color_cyan">Cyan</string>
     <string name="marker_color_violet">Violet</string>
+    <string name="speedometer_needle_title">Analog speedometer needle</string>
+    <string name="speedometer_needle_desc">Show rotating needle pointer on the speedometer dial.</string>
 </resources>

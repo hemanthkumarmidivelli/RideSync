@@ -1,5 +1,10 @@
 package com.ridedeck.app.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -25,7 +30,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -66,6 +70,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -234,15 +239,23 @@ fun SettingsScreen(
                 ) { Icon(Icons.Rounded.Close, stringResource(R.string.sos_action_close), tint = palette.text, modifier = Modifier.size(32.dp)) }
             }
 
-            // The rail is the only navigation; one line of 64 dp targets, scrollable on any width.
-            SettingsCategoryRail(
-                selected = current,
-                onSelect = { category ->
-                    selectedOrdinal = category.ordinal
-                    scope.launch { listState.scrollToItem(0) }
-                },
-                modifier = Modifier.padding(top = 10.dp),
-            )
+            val isScrolled by remember {
+                derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 25 }
+            }
+            AnimatedVisibility(
+                visible = !isScrolled,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
+            ) {
+                SettingsCategoryRail(
+                    selected = current,
+                    onSelect = { category ->
+                        selectedOrdinal = category.ordinal
+                        scope.launch { listState.scrollToItem(0) }
+                    },
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
 
             if (page == null) return@Column
             Box(modifier = Modifier.fillMaxSize().padding(top = 10.dp)) {

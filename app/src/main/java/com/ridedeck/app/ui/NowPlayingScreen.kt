@@ -36,6 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import com.ridedeck.app.util.MUSIC_APPS
 import com.ridedeck.app.util.isInstalled
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +57,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.foundation.border
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -97,6 +100,7 @@ fun NowPlayingScreen(
     media: MediaRepository,
     onGrantAccess: () -> Unit,
     modifier: Modifier = Modifier,
+    onClose: () -> Unit = {},
     onResumeLast: () -> Unit = { media.resumeLast() },
 ) {
     val palette = LocalDeckPalette.current
@@ -111,6 +115,25 @@ fun NowPlayingScreen(
             .background(Brush.verticalGradient(listOf(tint, palette.mediaBase)))
             .border(1.dp, palette.border, RoundedCornerShape(28.dp))
     ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .zIndex(10f)
+                .padding(16.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(Color(0xE6101114))
+                .border(1.dp, Color(0x40FFFFFF), CircleShape)
+                .clickable(onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.message_dismiss),
+                tint = Color.White,
+                modifier = Modifier.size(24.dp),
+            )
+        }
         if (!state.hasAccess) {
             Empty(
                 text = stringResource(R.string.media_grant_prompt),

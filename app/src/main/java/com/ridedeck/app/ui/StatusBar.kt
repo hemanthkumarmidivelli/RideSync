@@ -2,6 +2,7 @@ package com.ridedeck.app.ui
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -82,33 +83,31 @@ fun DockStatus(battery: BatteryState) {
         level,
     )
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().testTag("dock-status")) {
-        // Keeps "12:03 AM" (and long locale formats) inside the 96 dp rail at any font scale.
         Text(
             time,
-            fontSize = 18.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             color = palette.text,
             maxLines = 1,
             softWrap = false,
         )
         Row(
-            modifier = Modifier.clearAndSetSemantics { contentDescription = description },
+            modifier = Modifier.clearAndSetSemantics { contentDescription = description }.padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
         ) {
             BatteryIndicator(level = level, charging = battery.charging, hasReading = battery.hasReading)
             if (critical) {
                 Text(
                     "!",
-                    fontSize = cappedSp(13f),
+                    fontSize = cappedSp(12f),
                     fontWeight = FontWeight.Bold,
                     color = severityColor ?: dangerColor(palette),
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.padding(start = 1.dp),
+                    modifier = Modifier.padding(start = 2.dp),
                 )
             }
-            Spacer(Modifier.width(5.dp))
-            Text(stringResource(R.string.battery_percent_fmt, level), fontSize = cappedSp(17f), color = percentColor, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
         }
         Text("${battery.tempC.toInt()}°C", fontSize = cappedSp(17f), color = tempColor, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
     }
@@ -136,7 +135,7 @@ private fun BatteryIndicator(level: Int, charging: Boolean, hasReading: Boolean)
     val fillColor = batterySeverityColor(level, hasReading, palette) ?: palette.text.copy(alpha = 0.92f)
     val frameColor = palette.muted.copy(alpha = 0.55f)
     val boltColor = successColor(palette)
-    Box(modifier = Modifier.size(width = 28.dp, height = 15.dp)) {
+    Box(modifier = Modifier.size(width = 34.dp, height = 16.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.matchParentSize()) {
             val stroke = 1.4.dp.toPx()
             val capGap = 1.dp.toPx()
@@ -168,14 +167,28 @@ private fun BatteryIndicator(level: Int, charging: Boolean, hasReading: Boolean)
                 )
             }
         }
-        if (charging) {
-            // Nudge left so the bolt sits over the body, not the terminal cap.
-            Icon(
-                Icons.Rounded.Bolt,
-                contentDescription = null,
-                tint = boltColor,
-                modifier = Modifier.align(Alignment.Center).offset(x = (-1.5).dp).size(9.dp),
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.matchParentSize().padding(end = 3.dp),
+        ) {
+            if (charging) {
+                Icon(
+                    Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = boltColor,
+                    modifier = Modifier.size(9.dp),
+                )
+            }
+            if (hasReading) {
+                Text(
+                    text = "$level%",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (level > 50) Color.Black else Color.White,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

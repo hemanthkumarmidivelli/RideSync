@@ -46,4 +46,6 @@
     <string name="marker_color_white">Beyaz</string>
     <string name="marker_color_cyan">Camgöbeği</string>
     <string name="marker_color_violet">Mor</string>
+    <string name="speedometer_needle_title">Analog hız göstergesi ibresi</string>
+    <string name="speedometer_needle_desc">Hız göstergesi kadranında hareketli analog ibre göster.</string>
 </resources>

@@ -27,11 +27,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
+import android.os.SystemClock
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.TextStyle
@@ -96,6 +98,7 @@ fun SpeedCard(
     helmetTapAction: HelmetTapAction = HelmetTapAction.ONLY_WHEN_DISCONNECTED,
     onHelmetTap: () -> Unit = {},
     bikeName: String = "CB350",
+    speedometerNeedle: Boolean = true,
     speedLimitHaloEnabled: Boolean = true,
     leanAngleDeg: Float? = null,
     maintenanceDueKm: Int? = null,
@@ -185,8 +188,17 @@ fun SpeedCard(
         Modifier
     }
 
+    val amberBorder = Modifier.border(
+        1.5.dp,
+        Brush.verticalGradient(
+            listOf(Color(0xFFFBBF24), Color(0xD9D97706)),
+        ),
+        RoundedCornerShape(28.dp)
+    )
+
     BoxWithConstraints(
         modifier = modifier.card()
+            .then(amberBorder)
             .then(haloModifier)
             .semantics { if (over) stateDescription = overState }
             .clickable(onClickLabel = tripsAction, onClick = onClick),
@@ -342,6 +354,45 @@ fun SpeedCard(
             )
         }
         val cleanBikeName = bikeName.trim()
+        val startTime = remember { SystemClock.elapsedRealtime() }
+        var elapsedSec by remember { mutableLongStateOf(0L) }
+        var topSpeed by remember { mutableIntStateOf(0) }
+        var speedSum by remember { mutableLongStateOf(0L) }
+        var speedCount by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(Unit) {
+            while (true) {
+                kotlinx.coroutines.delay(1000L)
+                elapsedSec = (SystemClock.elapsedRealtime() - startTime) / 1000L
+            }
+        }
+
+        LaunchedEffect(gps.speedKmh) {
+            if (gps.speedKmh > topSpeed) {
+                topSpeed = gps.speedKmh
+            }
+            if (gps.speedKmh > 0) {
+                speedSum += gps.speedKmh
+                speedCount++
+            }
+        }
+
+        val avgSpeed = if (speedCount > 0) (speedSum / speedCount).toInt() else 0
+        val mm = (elapsedSec / 60) % 60
+        val ss = elapsedSec % 60
+        val hh = elapsedSec / 3600
+        val timeStr = if (hh > 0) String.format(Locale.US, "%d:%02d:%02d", hh, mm, ss) else String.format(Locale.US, "%02d:%02d", mm, ss)
+        val tiltStr = if (leanAngleDeg != null) "%.1f°".format(Locale.US, leanAngleDeg) else "0.0°"
+
+        Text(
+            text = "Top: $topSpeed  Avg: $avgSpeed  Time: $timeStr  Tilt: $tiltStr",
+            fontSize = cappedSp(12f),
+            fontWeight = FontWeight.Medium,
+            color = palette.muted,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (cleanBikeName.isNotEmpty()) 54.dp else 16.dp),
+        )
         if (cleanBikeName.isNotEmpty()) {
             BikeNameplate(
                 name = cleanBikeName,
