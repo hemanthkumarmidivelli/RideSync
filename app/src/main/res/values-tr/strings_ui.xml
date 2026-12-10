@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings for the UI/accessibility pass; kept separate so it never collides with other batches. -->
+<resources>
+    <string name="stop_confirm_title">Sürüşü bitir?</string>
+    <string name="stop_confirm_message">Aktif navigasyon sona erecek. Bu işlem geri alınamaz.</string>
+    <string name="stop_confirm_action">Bitir</string>
+    <string name="stop_confirm_cancel">Vazgeç</string>
+    <string name="nav_quick_action_desc">%1$s · %2$s</string>
+    <string name="speed_limit_warning_units">Hız limiti %1$d %2$s, yavaşla</string>
+    <string name="map_credit_a11y">Harita verisi © OpenStreetMap ve OpenFreeMap. Telif bilgisi ve fixthemap hata bildirimi için dokunun.</string>
+    <string name="map_credit_action">Harita verisi bağlantılarını aç</string>
+    <string name="map_credit_copyright">OpenStreetMap telif ve atıf</string>
+    <string name="map_credit_fixthemap">Haritadaki hatayı bildir (fixthemap)</string>
+    <string name="speed_readout_desc">Hız: %1$s %2$s</string>
+    <string name="offline_downloads_unavailable">Yeni çevrimdışı alan indirilemiyor: sağlayıcı koşulları doğrulanmadı. Kayıtlı alanlar ve canlı harita çalışmaya devam eder.</string>
+    <string name="call_hangup_needs_dialer">Bu Android sürümünde aramayı kapatmak için RideDeck varsayılan telefon uygulaması olmalı.</string>
+    <string name="call_hangup_permission_missing">Aramayı kapatmak için telefon izni gerekli; izni sistem ayarlarından ver.</string>
+    <string name="key_space">Boşluk</string>
+    <string name="speed_limit_a11y">Hız limiti %1$d</string>
+    <string name="speed_over_label">AŞIM</string>
+    <string name="speed_over_state">Limit üstü</string>
+    <string name="nav_empty_hint">Hızlı başlatmak için Ev veya İş kaydedin ya da haritadan bir nokta seçin.</string>
+    <string name="nav_pick_on_map">Haritadan seç</string>
+    <string name="media_no_player">Uyumlu müzik uygulaması bulunamadı</string>
+    <string name="save_place_add_desc">Yeri kaydet</string>
+    <string name="save_place_remove_desc">Kayıtlı yeri kaldır</string>
+    <string name="delete_place_confirm_title">Kayıtlı yer kaldırılsın mı?</string>
+    <string name="delete_place_action">Kaldır</string>
+    <string name="remove_stop_desc">Durağı kaldır</string>
+    <string name="recents_undo">Geri al</string>
+    <string name="recents_cleared_undo">Son aramalar temizlendi</string>
+    <string name="sos_remove_confirm_title">Acil durum kişisi kaldırılsın mı?</string>
+    <string name="speed_trips_hint">Yolculuklar ›</string>
+    <string name="speed_trips_action">Yolculuk geçmişini aç</string>
+    <string name="phone_perm_denied_body">Kişiler izni kalıcı olarak reddedildi. İzin vermek için sistem ayarlarını açın.</string>
+    <string name="debug_sim_1x">Simüle et (x1)</string>
+    <string name="debug_sim_4x">Simüle et (x4)</string>
+    <string name="unit_m">m</string>
+    <string name="unit_ft">ft</string>
+    <string name="unit_km">km</string>
+    <string name="unit_mi">mi</string>
+    <string name="marker_color_blue">Mavi</string>
+    <string name="marker_color_red">Kırmızı</string>
+    <string name="marker_color_green">Yeşil</string>
+    <string name="marker_color_amber">Kehribar</string>
+    <string name="marker_color_white">Beyaz</string>
+    <string name="marker_color_cyan">Camgöbeği</string>
+    <string name="marker_color_violet">Mor</string>
+</resources>

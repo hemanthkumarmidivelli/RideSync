@@ -1,0 +1,1389 @@
+package com.ridedeck.app.data
+
+import com.ridedeck.app.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+
+enum class NavigationTermination { NONE, USER_CANCELLED, ARRIVED, LOCATION_DISABLED, LOCATION_PERMISSION_REVOKED, TRACKING_ERROR }
+
+data class CachedRoutePreview(
+    val destination: Place,
+    val remainingStops: List<Place>,
+    val options: RouteOptions,
+    val route: Route,
+)
+
+/** Explicit driver route commands that can invalidate a pending startup record. */
+enum class RouteChoiceReason { DESTINATION, ADD_STOP, REMOVE_STOP, ALTERNATIVE, OPTIONS, CACHED_REFRESH, START, STOP }
+
+data class NavUi(
+    val query: String = "",
+    val results: List<Place> = emptyList(),
+    val searching: Boolean = false,
+    val destination: Place? = null,
+    /** Set while heading for a fuel stop: where the trip continues afterwards. */
+    val finalDestination: Place? = null,
+    /** Intermediate stops in order, between the start and [destination]; the first [stopsPassed] are behind the driver. */
+    val stops: List<Place> = emptyList(),
+    val stopsPassed: Int = 0,
+    val route: Route? = null,
+    /** While previewing: every route offered to this place (best first), including [route]; empty or one when there is no choice. */
+    val choices: List<Route> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+    val navigating: Boolean = false,
+    val rerouting: Boolean = false,
+    /** Re-routing has failed repeatedly (offline, server down): the old route is still shown and guidance goes on along it. */
+    val guidanceDegraded: Boolean = false,
+    /** The arrival time differs from the plan by more than a fifth: the ride is much slower or faster than planned. */
+    val etaDrift: Boolean = false,
+    val arrived: Boolean = false,
+    val maneuverIndex: Int = 0,
+    /** Matched position on [route]: segment index and fraction along it; the map greys out what lies behind. */
+    val progressIndex: Int = 0,
+    val progressFraction: Double = 0.0,
+    val distToNextM: Int = 0,
+    val remainingM: Int = 0,
+    val remainingS: Int = 0,
+    val termination: NavigationTermination = NavigationTermination.NONE,
+    /** "Did you mean": a known name close to a query that found nothing; picking it runs a search, never a route. */
+    val suggestion: String? = null,
+    /** Set when [results] come from a corrected spelling of the query, so the panel can say so. */
+    val resultsFor: String? = null,
+    /** Geometry came from the verified local cache rather than a fresh routing request. */
+    val cachedRoute: Boolean = false,
+    /** A cached route is currently shown as a preview; Start may be blocked by source-position safety. */
+    val cachedPreview: Boolean = false,
+    /** True when the driver is not close enough to the cached route start/progress; UI must disable Start. */
+    val cachedPreviewStartBlocked: Boolean = false,
+    /** Explicit online refresh was requested and failed; the cached route remains visible. */
+    val cachedPreviewRefreshFailed: Boolean = false,
+    /** A saved trip exists but its geometry is missing/invalid and validated network is unavailable. */
+    val cachedRouteNeedsNetwork: Boolean = false,
+    /**
+     * Advisory saved-region bounds comparison for the cached route. It is metadata, not a tile count:
+     * [CachedRouteMapCoverage.BOUNDS_ONLY] never means the map is downloaded and ready.
+     */
+    val cachedPreviewMapCoverage: CachedRouteMapCoverage = CachedRouteMapCoverage.UNKNOWN,
+)
+
+data class FuelUi(
+    val visible: Boolean = false,
+    val loading: Boolean = false,
+    val stations: List<FuelStation> = emptyList(),
+    val error: String? = null,
+    /** True when the list covers the road ahead rather than the surroundings. */
+    val alongRoute: Boolean = false,
+)
+
+/**
+ * Search -> route -> turn-by-turn guidance. Matches the GPS fix to the route polyline,
+ * announces manoeuvres and re-routes when the driver leaves the route. A fuel stop is routed as its
+ * own short trip; arriving there offers to continue to the original destination.
+ *
+ * Everything outside (routing service, voice, strings, fuel lookup) is injected so the logic is
+ * unit tested without Android.
+ */
+class NavigationController(
+    private val text: (Int) -> String,
+    private val scope: CoroutineScope,
+    private val location: StateFlow<LocationState>,
+    private val voice: Speaker,
+    private val repo: Routing = RouteRepository(),
+    private val fuelFinder: FuelFinder = FuelRepository(),
+    initialOptions: RouteOptions = RouteOptions(),
+    private val onOptionsChanged: (RouteOptions) -> Unit = {},
+    private val locationUpdates: Flow<LocationState> = location,
+    private val routeTimeoutMs: Long = ROUTE_TIMEOUT_MS,
+    /** Saved and recent places, for fuzzy matching a mistyped query without the network. */
+    private val knownPlaces: () -> List<Place> = { emptyList() },
+    /** A place the driver picked as a destination (kept as a recent place when the driver allows it). */
+    private val onPlaceChosen: (Place) -> Unit = {},
+    /** Nominatim allows one request per second: the pause between a query and its corrected spellings. */
+    private val searchGapMs: Long = SEARCH_GAP_MS,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+    /** Optional elapsed-realtime clock for native fix age; null keeps pure unit tests on the wall clock only. */
+    private val nowElapsedMs: (() -> Long)? = null,
+    private val beforeStart: () -> Boolean = { true },
+    /** Spoken distances follow the driver's unit choice. */
+    private val miles: () -> Boolean = { false },
+    /** Spoken decimal separators follow the app language, not the system locale. */
+    private val locale: () -> Locale = { Locale.getDefault() },
+    /** A phone call is on: spoken prompts are replaced by a vibration cue and read once the call ends (N10). */
+    private val inCall: () -> Boolean = { false },
+    private val cue: () -> Unit = {},
+    /** Any explicit driver route command; owner decides whether a pending startup record is still current. */
+    private val onUserRouteChoice: (RouteChoiceReason) -> Unit = {},
+    /**
+     * Saved offline-region metadata, observed while a cached preview is visible. It is bounds metadata
+     * only: no value proves tile availability. An empty flow keeps the advisory UNKNOWN.
+     */
+    private val offlineAreas: StateFlow<List<OfflineArea>> = MutableStateFlow<List<OfflineArea>>(emptyList()),
+) {
+    private val _options = MutableStateFlow(initialOptions)
+    val options: StateFlow<RouteOptions> = _options
+    private var routeJob: Job? = null
+    private var choicesJob: Job? = null
+    private var reverseJob: Job? = null
+    private var cachedEligibilityJob: Job? = null
+    private var cachedCoverageJob: Job? = null
+    private var languageRefreshJob: Job? = null
+    private var languageRefreshPending = false
+    private var shutDown = false
+    private var routeGeneration = 0L
+    /** Wall clock when the currently previewed/guided route was computed; 0 for an un-stamped route. */
+    private var routeComputedAtMs = 0L
+    /** Monotonic count of explicit route commands; startup restore must not override a driver action. */
+    private var userRouteChoices = 0L
+    private data class DetourRequest(val stop: Place, val final: Place, val from: GeoPoint, val generation: Long, val stopsAhead: List<Place>)
+
+    private val _ui = MutableStateFlow(NavUi())
+    val ui: StateFlow<NavUi> = _ui
+
+    private val _fuel = MutableStateFlow(FuelUi())
+    val fuel: StateFlow<FuelUi> = _fuel
+
+    private var searchJob: Job? = null
+    private var fuelJob: Job? = null
+    private var trackJob: Job? = null
+    private var progressIndex = 0
+    private var offRouteFixes = 0
+    private val spoken = HashSet<Int>()
+    /** Fresh fixes whose bearing points against the matched segment; three in a row is wrong-way driving. */
+    private var wrongWayFixes = 0
+    private var wrongWayAnnounced = false
+    /** "Re-routing" is announced once per time off the road, and a failed attempt waits before the next one. */
+    private var rerouteSpoken = false
+    private var nextRerouteAtMs = 0L
+    /** When and how fast the last on-route match was, so a long GPS gap widens the next search (N3). */
+    private var lastMatchAtMs = 0L
+    private var lastMatchSpeedMps = 0.0
+    /** The manoeuvre that was next on the previous fix (to notice one was just passed) and when the full instruction was spoken. */
+    private var lastNext = -1
+    private var lastNearAtMs = 0L
+    /** Consecutive failed re-routes; at [DEGRADED_AFTER_FAILURES] the driver is told once. */
+    private var rerouteFailures = 0
+    /** For arriving without a precise fix: when the vehicle came to rest, and how near the end the last fix was. */
+    private var stillSinceMs = 0L
+    /** Remaining distance when the current standstill began; a mid-ride pause must not count as arrival. */
+    private var stillRemainingM = Double.MAX_VALUE
+    private var lastFixAtMs = 0L
+    private var lastNearEndM = Double.MAX_VALUE
+    /** Remaining route distance at the last accepted match; standstill arrival needs this to be small too. */
+    private var lastRemainingM = Double.MAX_VALUE
+    /** Stops the driver actually came close to (index into `route.stopIndices`). */
+    private val visitedStops = HashSet<Int>()
+    private val eta = EtaEstimator()
+    /** The manoeuvre whose instruction a call swallowed; read once the call ends, if it is still ahead. */
+    private var missedPrompt = -1
+
+    private fun here(): GeoPoint? =
+        location.value.takeIf { it.hasFreshFix(nowMs(), nowElapsedMs?.invoke()) }?.let { GeoPoint(it.lat, it.lon) }
+
+    /** The direction of travel for a route request, or null when standing still (then the heading is noise). */
+    private fun heading(): Double? {
+        val fix = location.value
+        if (!fix.hasFreshFix(nowMs(), nowElapsedMs?.invoke()) || fix.speedKmh / 3.6 < RouteMatcher.MIN_HEADING_SPEED) return null
+        return fix.bearing?.toDouble()?.takeIf { it.isFinite() }
+    }
+
+    /**
+     * Where the vehicle will be when the routing reply arrives: the fix moved along the heading by [REROUTE_LEAD_S]
+     * seconds of travel, so the new route does not begin behind the driver.
+     */
+    private fun leadPoint(p: GeoPoint, fix: LocationState): GeoPoint {
+        val speedMps = fix.speedKmh / 3.6
+        val bearing = fix.bearing?.toDouble()?.takeIf { it.isFinite() } ?: return p
+        if (speedMps < RouteMatcher.MIN_HEADING_SPEED) return p
+        return Geo.offset(p, bearing, speedMps * REROUTE_LEAD_S)
+    }
+
+    fun onQueryChange(query: String) {
+        searchJob?.cancel()
+        _ui.update { it.copy(query = query, searching = false, error = null, suggestion = null, resultsFor = null) }
+    }
+
+    private class SearchOutcome(val places: List<Place>, val resultsFor: String? = null, val suggestion: String? = null, val failed: Boolean = false)
+
+    private fun knownNames(): List<String> = (knownPlaces().map { it.name } + PlaceQuery.WELL_KNOWN).distinct()
+
+    /**
+     * The typed query first; when it finds nothing, very close saved or recent places, then the two or three best
+     * corrected spellings one second apart, and as a last resort a "did you mean" name. Results are only listed:
+     * a route starts when the driver picks one.
+     */
+    private suspend fun resolve(query: String): SearchOutcome {
+        val first = repo.search(query, here())
+        val firstPlaces = nearestFirst(first.getOrElse { return SearchOutcome(emptyList(), failed = true) })
+        if (firstPlaces.isNotEmpty()) return SearchOutcome(firstPlaces)
+        val local = PlaceQuery.strongLocal(query, knownPlaces())
+        for (candidate in PlaceQuery.candidates(query, knownNames()).take(3)) {
+            delay(searchGapMs)
+            val places = nearestFirst(repo.search(candidate, here()).getOrElse { return SearchOutcome(local, failed = local.isEmpty()) })
+            if (places.isNotEmpty()) return SearchOutcome(local + places, resultsFor = candidate)
+        }
+        val suggestion = PlaceQuery.suggest(query, knownNames()).firstOrNull()?.name
+        return SearchOutcome(local, suggestion = suggestion.takeIf { local.isEmpty() })
+    }
+
+    /** Results from near to far when the driver's position is known; the service's own order otherwise. */
+    private fun nearestFirst(places: List<Place>): List<Place> {
+        val from = here() ?: return places
+        return places.sortedBy { Geo.distance(from, it.point) }
+    }
+
+    /** Runs on explicit submit only: Nominatim's usage policy forbids search-as-you-type. */
+    fun search() {
+        val query = _ui.value.query.trim()
+        if (query.length < 2) return
+        searchJob?.cancel()
+        _ui.update { it.copy(searching = true, results = emptyList(), error = null) }
+        searchJob = scope.launch {
+            val outcome = resolve(query)
+            _ui.update {
+                when {
+                    outcome.failed -> it.copy(searching = false, error = text(R.string.search_failed))
+                    else -> it.copy(
+                        results = outcome.places, searching = false, resultsFor = outcome.resultsFor, suggestion = outcome.suggestion,
+                        error = if (outcome.places.isEmpty()) text(R.string.no_results) else null,
+                    )
+                }
+            }
+        }
+    }
+
+    /** A spot picked on the map: routed at once under a generic name, renamed when its address arrives. */
+    fun selectPoint(point: GeoPoint) {
+        reverseJob?.cancel()
+        reverseJob = null
+        selectPlace(Place(text(R.string.selected_place), "", point))
+        reverseJob = scope.launch {
+            repo.reverse(point).onSuccess { named ->
+                if (named == null) return@onSuccess
+                var stillChosen = false
+                _ui.update { if (it.destination?.point == point) { stillChosen = true; it.copy(destination = named, query = named.name) } else it }
+                // Now that it has a name it is worth remembering.
+                if (stillChosen) onPlaceChosen(named)
+            }
+        }
+    }
+
+    fun selectPlace(place: Place) {
+        reverseJob?.cancel()
+        reverseJob = null
+        userRouteChoices++
+        onUserRouteChoice(RouteChoiceReason.DESTINATION)
+        rememberChosen(place)
+        val request = preparePlaceRoute(place) ?: return
+        routeJob = scope.launch { calculatePlaceRoute(place, request.first, request.second) }
+    }
+
+    /**
+     * All explicit route commands made in this process: selection, stops, route choice/options, start/stop,
+     * fuel detour and continue. A delayed process-death restore must not override any of them.
+     */
+    fun userRouteChoiceCount(): Long = userRouteChoices
+
+    /**
+     * After a process kill: routes to the saved destination through the stops that were still ahead, as a preview
+     * ("Start" resumes guidance); a saved fuel stop is not re-planned.
+     *
+     * [options] restores the choices stored with the trip. They stay session-local so a preview does not overwrite
+     * the driver's global preference; null (legacy record) keeps the current choices.
+     */
+    fun restoreTrip(destination: Place, finalDestination: Place?, stops: List<Place> = emptyList(), options: RouteOptions? = null) {
+        if (_ui.value.navigating) return
+        val target = finalDestination ?: destination
+        val request = preparePlaceRoute(target) ?: return
+        // Only mutate session choices after the preview was accepted; a missing fix or active guidance changes nothing.
+        if (options != null && _options.value != options) _options.value = options
+        val ahead = stops.take(maxStops)
+        _ui.update { it.copy(stops = ahead) }
+        routeJob = scope.launch { calculatePlaceRoute(target, request.first, request.second, ahead) }
+    }
+
+    /**
+     * Shows a previously validated local geometry as a preview without any routing HTTP.
+     * Start is only enabled when the current fresh fix is close to the route start/progress corridor.
+     */
+    fun restoreCachedPreview(preview: CachedRoutePreview): Boolean {
+        val state = _ui.value
+        if (state.navigating || state.finalDestination != null) return false
+        if (preview.remainingStops.size > maxStops) return false
+        if (!preview.route.isUsable()) return false
+        if (!RouteGeometrySnapshot.linkageValid(preview.destination, null, preview.remainingStops, preview.route)) return false
+
+        stopCachedEligibility()
+        if (_options.value != preview.options) _options.value = preview.options
+        val blocked = !cachedStartEligible(preview.route)
+        val coverage = cachedCoverage(preview.route, offlineAreas.value)
+        _ui.update {
+            it.copy(
+                query = preview.destination.name,
+                results = emptyList(),
+                searching = false,
+                suggestion = null,
+                resultsFor = null,
+                destination = preview.destination,
+                finalDestination = null,
+                stops = preview.remainingStops,
+                stopsPassed = 0,
+                route = preview.route,
+                choices = emptyList(),
+                loading = false,
+                error = null,
+                navigating = false,
+                rerouting = false,
+                guidanceDegraded = false,
+                etaDrift = false,
+                arrived = false,
+                termination = NavigationTermination.NONE,
+                maneuverIndex = 0,
+                progressIndex = 0,
+                progressFraction = 0.0,
+                distToNextM = 0,
+                remainingM = preview.route.distanceM.toInt(),
+                remainingS = preview.route.durationS.toInt(),
+                cachedRoute = true,
+                cachedPreview = true,
+                cachedPreviewStartBlocked = blocked,
+                cachedPreviewRefreshFailed = false,
+                cachedRouteNeedsNetwork = false,
+                cachedPreviewMapCoverage = coverage,
+            )
+        }
+        watchCachedEligibility(preview.route)
+        watchCachedCoverage(preview.route)
+        return true
+    }
+
+    /** Metadata-only bounds advice; a provider failure must never block showing the saved route. */
+    private fun cachedCoverage(route: Route, areas: List<OfflineArea>): CachedRouteMapCoverage =
+        runCatching { CachedRouteCoverage.assess(areas, route.shape) }
+            .getOrDefault(CachedRouteMapCoverage.UNKNOWN)
+
+    /** Explicit driver action only: replaces the cached preview with a fresh route; failure keeps the cache. */
+    fun refreshCachedPreview(): Boolean {
+        userRouteChoices++
+        val state = _ui.value
+        if (state.route == null) return false
+        val destination = state.destination ?: return false
+        if (!state.cachedPreview || state.navigating || state.loading || state.rerouting || state.finalDestination != null) return false
+        val from = here()
+        if (from == null) {
+            _ui.update { it.copy(cachedPreviewRefreshFailed = true, error = text(R.string.gps_waiting)) }
+            return false
+        }
+
+        stopCachedEligibility()
+        val ahead = state.stops.drop(state.stopsPassed)
+        val generation = invalidateRoute()
+        _ui.update { it.copy(loading = true, error = null, cachedPreviewRefreshFailed = false) }
+        routeJob = scope.launch {
+            val result = try {
+                routeResult(from, destination.point, stops = ahead)
+            } catch (cancelled: CancellationException) {
+                if (generation == routeGeneration) _ui.update { it.copy(loading = false) }
+                throw cancelled
+            }
+            if (generation != routeGeneration) return@launch
+            if (result == null || result.isFailure) {
+                _ui.update { it.copy(loading = false, cachedPreviewRefreshFailed = true, error = text(R.string.route_failed)) }
+                // The cached route stays on screen: resume the watchers that refresh stopped.
+                state.route?.let { shown ->
+                    watchCachedEligibility(shown)
+                    watchCachedCoverage(shown)
+                }
+                return@launch
+            }
+            val fresh = result.getOrThrow()
+            onUserRouteChoice(RouteChoiceReason.CACHED_REFRESH)
+            markRouteComputed()
+            _ui.update {
+                it.copy(
+                    route = fresh,
+                    choices = emptyList(),
+                    loading = false,
+                    error = null,
+                    cachedRoute = false,
+                    cachedPreview = false,
+                    cachedPreviewStartBlocked = false,
+                    cachedPreviewRefreshFailed = false,
+                    cachedRouteNeedsNetwork = false,
+                    cachedPreviewMapCoverage = CachedRouteMapCoverage.UNKNOWN,
+                    progressIndex = 0,
+                    progressFraction = 0.0,
+                    maneuverIndex = 0,
+                )
+            }
+            loadChoices(generation, from, destination.point, fresh)
+        }
+        return true
+    }
+
+    private fun watchCachedEligibility(route: Route) {
+        cachedEligibilityJob = scope.launch {
+            locationUpdates.collect {
+                val state = _ui.value
+                if (!state.cachedPreview || state.navigating || state.route !== route) return@collect
+                val blocked = !cachedStartEligible(route)
+                if (state.cachedPreviewStartBlocked != blocked) {
+                    _ui.update { current -> if (current.route === route) current.copy(cachedPreviewStartBlocked = blocked) else current }
+                }
+            }
+        }
+    }
+
+    /**
+     * Re-evaluates advisory bounds while the preview is visible: area metadata can change (new download,
+     * deletion, or first OfflineMaps load). It never starts guidance and never turns metadata into a tile count.
+     */
+    private fun watchCachedCoverage(route: Route) {
+        cachedCoverageJob?.cancel()
+        cachedCoverageJob = scope.launch {
+            offlineAreas.collect { areas ->
+                val state = _ui.value
+                if (!state.cachedPreview || state.navigating || state.route !== route) return@collect
+                val coverage = cachedCoverage(route, areas)
+                if (state.cachedPreviewMapCoverage != coverage) {
+                    _ui.update { current ->
+                        if (current.route === route && current.cachedPreview) {
+                            current.copy(cachedPreviewMapCoverage = coverage)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** The saved trip cannot be previewed locally; UI must offer an explicit online retry later. */
+    fun markCachedRouteNeedsNetwork() {
+        _ui.update { it.copy(cachedRouteNeedsNetwork = true) }
+    }
+
+    private fun stopCachedEligibility() {
+        cachedEligibilityJob?.cancel()
+        cachedEligibilityJob = null
+        cachedCoverageJob?.cancel()
+        cachedCoverageJob = null
+    }
+
+    /** Fresh current fix must match the first stretch of the cached route, not its old starting position. */
+    private fun cachedStartProgress(route: Route): Int? {
+        val fix = location.value
+        // Cached Start needs an observed fine-location GPS fix; null/coarse state must not pass as fresh.
+        if (fix.locationPermissionGranted != true || fix.gpsProviderEnabled != true) return null
+        if (!fix.hasFreshFix(nowMs(), nowElapsedMs?.invoke()) || route.shape.size < 2) return null
+        val speedMps = fix.speedKmh / 3.6
+        val bearing = fix.bearing?.toDouble()?.takeIf { it.isFinite() && speedMps >= RouteMatcher.MIN_HEADING_SPEED }
+        val match = RouteMatcher.match(route.shape, GeoPoint(fix.lat, fix.lon), 0, CACHED_START_SEARCH_SEGMENTS, bearing, speedMps)
+        val alongM = route.cumulative[match.index] +
+            match.projection.fraction * (route.cumulative[match.index + 1] - route.cumulative[match.index])
+        if (route.stopIndices.any { it <= match.index }) return null
+        return match.index.takeIf {
+            match.projection.distanceM <= RouteMatcher.offRouteM(speedMps, fix.accuracyM) &&
+                alongM <= CACHED_START_MAX_ALONG_M
+        }
+    }
+
+    private fun cachedStartEligible(route: Route): Boolean = cachedStartProgress(route) != null
+
+    private fun rememberChosen(place: Place) {
+        if (place.name != text(R.string.selected_place)) onPlaceChosen(place)
+    }
+
+    private fun preparePlaceRoute(place: Place): Pair<GeoPoint, Long>? {
+        searchJob?.cancel()
+        stopCachedEligibility()
+        closeFuel()
+        val generation = invalidateRoute()
+        val from = here()
+        if (from == null) {
+            _ui.update { it.copy(loading = false, error = text(R.string.gps_waiting)) }
+            return null
+        }
+        trackJob?.cancel()
+        voice.stop()
+        _ui.update {
+            it.copy(destination = place, finalDestination = null, stops = emptyList(), stopsPassed = 0, route = null, choices = emptyList(), query = place.name,
+                results = emptyList(), searching = false, loading = true, error = null,
+                navigating = false, rerouting = false, arrived = false, termination = NavigationTermination.NONE,
+                cachedRoute = false, cachedPreview = false, cachedPreviewStartBlocked = false, cachedPreviewRefreshFailed = false,
+                cachedRouteNeedsNetwork = false, cachedPreviewMapCoverage = CachedRouteMapCoverage.UNKNOWN)
+        }
+        return from to generation
+    }
+
+    private suspend fun calculatePlaceRoute(place: Place, from: GeoPoint, generation: Long, stops: List<Place> = emptyList()): Boolean {
+        val result = try {
+            routeResult(from, place.point, stops = stops)
+        } catch (cancelled: CancellationException) {
+            if (generation == routeGeneration) {
+                _ui.update { it.copy(loading = false, destination = null, route = null) }
+            }
+            throw cancelled
+        }
+        if (generation != routeGeneration) return false
+        if (result == null) {
+            _ui.update { it.copy(loading = false, destination = null, route = null, error = text(R.string.route_failed)) }
+            return false
+        }
+        return result.fold(
+            onSuccess = { route ->
+                if (generation != routeGeneration) return@fold false
+                markRouteComputed()
+                _ui.update { it.copy(route = route, choices = emptyList(), loading = false, error = null) }
+                loadChoices(generation, from, place.point, route)
+                true
+            },
+            onFailure = {
+                if (generation == routeGeneration) {
+                    _ui.update { it.copy(loading = false, destination = null, route = null, error = text(R.string.route_failed)) }
+                }
+                false
+            },
+        )
+    }
+
+    private suspend fun routeResult(
+        from: GeoPoint,
+        to: GeoPoint,
+        options: RouteOptions = _options.value,
+        stops: List<Place> = emptyList(),
+    ): Result<Route>? = withTimeoutOrNull(routeTimeoutMs) {
+        try {
+            val heading = heading()
+            val trip = if (stops.isEmpty()) repo.route(from, to, options, heading)
+            else repo.routeVia(listOf(from) + stops.map { it.point } + to, options, heading)
+            trip.mapCatching { route ->
+                require(route.isUsable()) { "Invalid route geometry or maneuvers" }
+                route
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Result.failure(failure)
+        }
+    }
+
+    /** Asks for alternative routes after the main one is already on screen; a late or failed reply changes nothing. */
+    private fun loadChoices(generation: Long, from: GeoPoint, to: GeoPoint, main: Route) {
+        if (_ui.value.stops.isNotEmpty()) return
+        choicesJob?.cancel()
+        choicesJob = scope.launch {
+            val options = _options.value
+            val found = try {
+                repo.alternatives(from, to, options).getOrNull()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+            val extra = found.filter { it.isUsable() && !it.sameAs(main) }.take(2)
+            if (generation != routeGeneration || extra.isEmpty()) return@launch
+            _ui.update { if (it.route === main && !it.navigating) it.copy(choices = listOf(main) + extra) else it }
+        }
+    }
+
+    /** Most intermediate stops one trip may have. */
+    private val maxStops = ActiveTrip.MAX_STOPS
+
+    /** Adds an intermediate stop before the destination, in the preview or while guiding (the route is re-planned from here). */
+    fun addStop(place: Place) {
+        if (_ui.value.cachedPreview) return
+        val state = _ui.value
+        // While heading for a fuel stop the stops belong to the leg after it; they are edited once the trip continues.
+        if (state.destination == null || state.finalDestination != null || state.stops.size - state.stopsPassed >= maxStops) return
+        closeFuel()
+        searchJob?.cancel()
+        applyStops(state.stops.drop(state.stopsPassed) + place, RouteChoiceReason.ADD_STOP)
+    }
+
+    /** Removes the [index]th stop still ahead. */
+    fun removeStop(index: Int) {
+        if (_ui.value.cachedPreview) return
+        if (_ui.value.finalDestination != null) return
+        val ahead = _ui.value.stops.drop(_ui.value.stopsPassed)
+        if (index !in ahead.indices) return
+        applyStops(ahead.filterIndexed { i, _ -> i != index }, RouteChoiceReason.REMOVE_STOP)
+    }
+
+    private fun applyStops(newStops: List<Place>, reason: RouteChoiceReason) {
+        val state = _ui.value
+        val dest = state.destination ?: return
+        val from = here()
+        if (from == null) {
+            _ui.update { it.copy(error = text(R.string.gps_waiting)) }
+            return
+        }
+        userRouteChoices++
+        onUserRouteChoice(reason)
+        val guiding = state.navigating
+        val previous = state
+        val generation = invalidateRoute()
+        _ui.update {
+            it.copy(stops = newStops, stopsPassed = 0, choices = emptyList(), error = null,
+                loading = !guiding, rerouting = guiding)
+        }
+        routeJob = scope.launch {
+            val result = try {
+                routeResult(from, dest.point, stops = newStops)
+            } catch (cancelled: CancellationException) {
+                if (generation == routeGeneration) _ui.update { it.copy(loading = false, rerouting = false) }
+                throw cancelled
+            }
+            if (generation != routeGeneration) return@launch
+            val route = result?.getOrNull()
+            if (route == null) {
+                // Keep the trip as it was.
+                _ui.update { it.copy(stops = previous.stops, stopsPassed = previous.stopsPassed, loading = false, rerouting = false, error = text(R.string.route_failed)) }
+                return@launch
+            }
+            if (guiding) {
+                progressIndex = 0
+                resetArrivalProgress()
+                offRouteFixes = 0
+                spoken.clear()
+                lastNext = -1
+            }
+            markRouteComputed()
+            _ui.update { it.copy(route = route, loading = false, rerouting = false, progressIndex = 0, progressFraction = 0.0) }
+        }
+    }
+
+    /** Picks one of the previewed alternatives. */
+    fun chooseRoute(index: Int) {
+        val state = _ui.value
+        if (state.cachedPreview || state.navigating) return
+        val picked = state.choices.getOrNull(index) ?: return
+        userRouteChoices++
+        onUserRouteChoice(RouteChoiceReason.ALTERNATIVE)
+        _ui.update { it.copy(route = picked) }
+    }
+
+    private fun invalidateRoute(): Long {
+        routeGeneration++
+        routeJob?.cancel()
+        routeJob = null
+        choicesJob?.cancel()
+        choicesJob = null
+        return routeGeneration
+    }
+
+    /** Remembers when the route now on screen was computed, for the stale-route start check. */
+    private fun markRouteComputed() {
+        routeComputedAtMs = nowMs()
+    }
+
+    /**
+     * Avoid-highways / avoid-tolls. While a route is only being previewed it is recomputed at once;
+     * during guidance the new choice applies to the next re-route.
+     */
+    fun setOptions(options: RouteOptions) {
+        if (_ui.value.cachedPreview) return
+        if (options == _options.value) return
+        userRouteChoices++
+        onUserRouteChoice(RouteChoiceReason.OPTIONS)
+        _options.value = options
+        onOptionsChanged(options)
+        val state = _ui.value
+        val dest = state.destination
+        val from = here()
+        if (dest == null || from == null || (state.route == null && !state.loading) || state.navigating) return
+        // The stops stay part of the trip whatever the road preference; a fuel detour has no stops of its own.
+        val ahead = if (state.finalDestination != null) emptyList() else state.stops.drop(state.stopsPassed)
+        _ui.update { it.copy(loading = true, route = null, error = null, stops = ahead, stopsPassed = 0) }
+        val generation = invalidateRoute()
+        routeJob = scope.launch {
+            val result = routeResult(from, dest.point, options, stops = ahead)
+            if (generation != routeGeneration) return@launch
+            result?.onSuccess { route ->
+                markRouteComputed()
+                _ui.update { it.copy(route = route, choices = emptyList(), loading = false) }
+                loadChoices(generation, from, dest.point, route)
+            }
+                ?.onFailure { _ui.update { s -> s.copy(loading = false, error = text(R.string.route_failed)) } }
+                ?: _ui.update { it.copy(loading = false, error = text(R.string.route_failed)) }
+        }
+    }
+
+    fun startNavigation() {
+        userRouteChoices++
+        if (_ui.value.navigating || _ui.value.loading || _ui.value.rerouting) return
+        val route = _ui.value.route ?: return
+        val cached = _ui.value.cachedPreview
+        val cachedStart = if (cached) {
+            val progress = cachedStartProgress(route) ?: run {
+                _ui.update { it.copy(cachedPreviewStartBlocked = true) }
+                return
+            }
+            stopCachedEligibility()
+            _ui.update { it.copy(cachedPreview = false, cachedPreviewStartBlocked = false, cachedPreviewRefreshFailed = false) }
+            progress
+        } else 0
+        if (here() == null) {
+            _ui.update { it.copy(error = text(R.string.gps_waiting)) }
+            return
+        }
+        var startIndex = cachedStart
+        // A route computed long ago may no longer match the driver's current road; the cached-preview
+        // path keeps its own corridor check and its saved route is allowed to be old.
+        if (!cached) {
+            if (routeComputedAtMs > 0L && nowMs() - routeComputedAtMs > ROUTE_STALE_MS) {
+                _ui.update { it.copy(error = text(R.string.route_stale_error)) }
+                return
+            }
+            // Every non-cached route, including a chosen alternative, is checked against the
+            // current fix. An alternative is returned from the requested origin, not from wherever
+            // the driver may be minutes later.
+            val fix = location.value
+            val check = RouteStartGuard.check(
+                route,
+                GeoPoint(fix.lat, fix.lon),
+                fix.speedKmh / 3.6,
+                fix.accuracyM,
+            )
+            if (check.block != RouteStartBlock.NONE) {
+                _ui.update { it.copy(error = text(R.string.route_start_far_error)) }
+                return
+            }
+            startIndex = check.startIndex
+        }
+        if (!beforeStart()) {
+            _ui.update { it.copy(error = text(R.string.ride_start_error)) }
+            return
+        }
+        onUserRouteChoice(RouteChoiceReason.START)
+        _ui.update { it.copy(choices = emptyList()) }
+        begin(route, startIndex)
+    }
+
+    /**
+     * Route replacement must not inherit the old route's arrival counters. Otherwise a freeze
+     * taken while stopped on the previous route can satisfy the new route's distance guard.
+     */
+    private fun resetArrivalProgress() {
+        stillSinceMs = 0L
+        stillRemainingM = Double.MAX_VALUE
+        lastFixAtMs = 0L
+        lastNearEndM = Double.MAX_VALUE
+        lastRemainingM = Double.MAX_VALUE
+    }
+
+    private fun begin(route: Route, startIndex: Int) {
+        progressIndex = startIndex
+        offRouteFixes = 0
+        spoken.clear()
+        lastMatchAtMs = 0L
+        val next = route.maneuvers.indexOfFirst { it.beginIndex > startIndex }.takeIf { it >= 0 } ?: route.maneuvers.lastIndex
+        val remaining = (route.distanceM - route.cumulative[startIndex]).coerceAtLeast(0.0)
+        val remainingS = route.remainingTimeS(route.cumulative[startIndex]).toInt()
+        _ui.update {
+            it.copy(navigating = true, arrived = false, maneuverIndex = next.coerceAtLeast(0),
+                progressIndex = startIndex, progressFraction = 0.0,
+                remainingM = remaining.toInt(), remainingS = remainingS,
+                termination = NavigationTermination.NONE)
+        }
+        if (startIndex == 0) route.maneuvers.firstOrNull()?.let { first ->
+            val post = first.postVerbal.takeIf { first.lengthM >= PromptSchedule.POST_MIN_M && route.maneuvers.size > 1 }.orEmpty()
+            voice.speak(listOf(first.verbal, post).filter { it.isNotBlank() }.joinToString(" "), SpeechPriority.NAVIGATION)
+        }
+        lastNext = -1
+        lastNearAtMs = 0L
+        rerouteFailures = 0
+        eta.reset()
+        missedPrompt = -1
+        resetArrivalProgress()
+        wrongWayFixes = 0
+        wrongWayAnnounced = false
+        visitedStops.clear()
+        trackJob?.cancel()
+        trackJob = scope.launch {
+            launch {
+                // GPS can die in a covered car park: arrive on the clock when the last fix was already at the door.
+                while (true) {
+                    delay(ARRIVAL_WATCH_MS)
+                    checkArrivalWithoutFix(nowMs())
+                }
+            }
+            try {
+                locationUpdates.collect(::onFix)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (_ui.value.navigating) {
+                    invalidateRoute()
+                    voice.stop()
+                    _ui.update {
+                        it.copy(navigating = false, rerouting = false, error = text(R.string.voice_navigation_tracking_failed),
+                            termination = NavigationTermination.TRACKING_ERROR)
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopNavigation() {
+        userRouteChoices++
+        onUserRouteChoice(RouteChoiceReason.STOP)
+        stopCachedEligibility()
+        searchJob?.cancel()
+        reverseJob?.cancel()
+        reverseJob = null
+        choicesJob?.cancel()
+        choicesJob = null
+        trackJob?.cancel()
+        // A route still being computed (re-route, stop detour) must not come back to life after "Finish".
+        invalidateRoute()
+        fuelJob?.cancel()
+        voice.stop()
+        wrongWayFixes = 0
+        wrongWayAnnounced = false
+        lastRemainingM = Double.MAX_VALUE
+        stillRemainingM = Double.MAX_VALUE
+        routeComputedAtMs = 0L
+        _ui.value = NavUi(termination = NavigationTermination.USER_CANCELLED)
+        _fuel.value = FuelUi()
+    }
+
+    // ---- fuel -------------------------------------------------------------------------------
+
+    /** Fuel stations along the road ahead while guiding, otherwise around the driver. */
+    fun findFuel() {
+        val from = here()
+        if (from == null) {
+            _fuel.value = FuelUi(visible = true, error = text(R.string.gps_waiting))
+            return
+        }
+        val state = _ui.value
+        val route = state.route.takeIf { state.navigating }
+        val sources = FuelMath.FUEL_ONLY
+        fuelJob?.cancel()
+        _fuel.value = FuelUi(visible = true, loading = true, alongRoute = route != null)
+        fuelJob = scope.launch {
+            val result = if (route != null) {
+                fuelFinder.along(FuelMath.samplePoints(route.shape, route.cumulative, progressIndex), from, sources)
+            } else {
+                fuelFinder.near(from, sources)
+            }
+            result
+                .onSuccess { list ->
+                    _fuel.update {
+                        it.copy(loading = false, stations = list, error = if (list.isEmpty()) text(R.string.fuel_none) else null)
+                    }
+                }
+                .onFailure { _fuel.update { it.copy(loading = false, error = text(R.string.fuel_failed)) } }
+        }
+    }
+
+    fun closeFuel() {
+        fuelJob?.cancel()
+        _fuel.value = FuelUi()
+    }
+
+    /** Turns the trip into "fuel stop first, then the original destination". */
+    fun detourVia(stop: Place) {
+        userRouteChoices++
+        val request = prepareDetour(stop) ?: return
+        routeJob = scope.launch { calculateDetour(request) }
+    }
+
+    private fun prepareDetour(stop: Place): DetourRequest? {
+        val state = _ui.value
+        val from = here() ?: return null
+        val final = state.finalDestination ?: state.destination ?: return null
+        closeFuel()
+        val generation = invalidateRoute()
+        _ui.update { it.copy(rerouting = true) }
+        // Planned stops are not lost at the pump: they are kept for the leg that continues to the final destination.
+        val ahead = if (state.finalDestination != null) state.stops else state.stops.drop(state.stopsPassed)
+        return DetourRequest(stop, final, from, generation, ahead)
+    }
+
+    private suspend fun calculateDetour(request: DetourRequest): Boolean {
+        val result = try {
+            routeResult(request.from, request.stop.point)
+        } catch (cancelled: CancellationException) {
+            if (request.generation == routeGeneration) _ui.update { it.copy(rerouting = false) }
+            throw cancelled
+        }
+        if (request.generation != routeGeneration) return false
+        if (result == null || result.isFailure) {
+            _ui.update { it.copy(rerouting = false, loading = false, error = text(R.string.route_failed)) }
+            return false
+        }
+        val route = result.getOrThrow()
+        progressIndex = 0
+        resetArrivalProgress()
+        offRouteFixes = 0
+        spoken.clear()
+        markRouteComputed()
+        _ui.update {
+            it.copy(destination = request.stop, finalDestination = request.final, route = route, rerouting = false,
+                stops = request.stopsAhead, stopsPassed = 0,
+                progressIndex = 0, progressFraction = 0.0,
+                maneuverIndex = 1.coerceAtMost(route.maneuvers.lastIndex),
+                remainingM = route.distanceM.toInt(), remainingS = route.durationS.toInt())
+        }
+        lastNext = -1
+        route.maneuvers.firstOrNull()?.let { voice.speak(it.verbal, SpeechPriority.NAVIGATION) }
+        return true
+    }
+
+    /** At the fuel stop: route on to the original destination and keep guiding. */
+    fun continueToFinal() {
+        userRouteChoices++
+        if (_ui.value.loading || _ui.value.navigating) return
+        val final = _ui.value.finalDestination ?: return
+        val from = here() ?: return
+        val ahead = _ui.value.stops
+        _ui.update { it.copy(loading = true, error = null) }
+        val generation = invalidateRoute()
+        routeJob = scope.launch {
+            val result = routeResult(from, final.point, stops = ahead)
+            if (generation != routeGeneration) return@launch
+            (result ?: Result.failure(IllegalStateException("routing timeout")))
+                .onSuccess { route ->
+                    markRouteComputed()
+                    _ui.update { it.copy(destination = final, finalDestination = null, route = route, loading = false,
+                        stops = ahead, stopsPassed = 0, arrived = false, termination = NavigationTermination.NONE) }
+                    startNavigation()
+                }
+                .onFailure { _ui.update { s -> s.copy(loading = false, error = text(R.string.route_failed)) } }
+        }
+    }
+
+    // ---- guidance ---------------------------------------------------------------------------
+
+    private fun onFix(fix: LocationState) {
+        val state = _ui.value
+        val route = state.route ?: return
+        if (state.navigating && fix.locationPermissionGranted == false) {
+            invalidateRoute()
+            voice.stop()
+            _ui.update {
+                it.copy(navigating = false, rerouting = false, error = text(R.string.voice_navigation_permission_revoked),
+                    termination = NavigationTermination.LOCATION_PERMISSION_REVOKED)
+            }
+            trackJob?.cancel()
+            return
+        }
+        if (state.navigating && fix.gpsProviderEnabled == false) {
+            invalidateRoute()
+            voice.stop()
+            _ui.update {
+                it.copy(navigating = false, rerouting = false, error = text(R.string.voice_navigation_location_disabled),
+                    termination = NavigationTermination.LOCATION_DISABLED)
+            }
+            trackJob?.cancel()
+            return
+        }
+        if (!state.navigating || !fix.hasFreshFix(nowMs(), nowElapsedMs?.invoke()) || route.shape.size < 2) return
+        val p = GeoPoint(fix.lat, fix.lon)
+
+        // Match to the best segment near the last known position, preferring the direction of travel.
+        // A long gap since the last match (tunnel) widens the search by the distance the vehicle could have covered.
+        val speedMps = fix.speedKmh / 3.6
+        val bearing = fix.bearing?.toDouble()?.takeIf { it.isFinite() }
+        val gapS = if (lastMatchAtMs > 0L) (fix.fixAtMs - lastMatchAtMs) / 1000.0 else 0.0
+        val window = RouteMatcher.windowSegments(route.cumulative, progressIndex, gapS, maxOf(speedMps, lastMatchSpeedMps), MATCH_WINDOW)
+        val match = RouteMatcher.match(route.shape, p, progressIndex, window, bearing, speedMps)
+        val bestIdx = match.index
+        val best = match.projection
+
+        // Arrival by coming to rest at the door: the end of the route or the chosen place, whichever is nearer. Checked
+        // before the off-route test, because a car park entrance is often 50 m beside the road. A route that merely
+        // passes near the destination mid-route must not arrive: the remaining distance has to be short as well.
+        val nearEnd = minOf(Geo.distance(p, route.shape.last()), state.destination?.let { Geo.distance(p, it.point) } ?: Double.MAX_VALUE)
+        lastNearEndM = nearEnd
+        lastFixAtMs = fix.fixAtMs
+        // A fix without a speed value is unknown, not zero: a tunnel/mock fix must not start the
+        // standstill timer while the vehicle may still be moving.
+        if (fix.hasSpeed && fix.speedKmh < STILL_KMH) {
+            if (stillSinceMs == 0L) {
+                stillSinceMs = fix.fixAtMs
+                // Freeze what was left when the vehicle stopped: a re-route during the pause must not hide the door.
+                stillRemainingM = lastRemainingM
+            }
+        } else {
+            stillSinceMs = 0L
+            stillRemainingM = Double.MAX_VALUE
+        }
+        if (nearEnd <= ARRIVAL_STILL_M && stillRemainingM <= ARRIVAL_STILL_REMAINING_M &&
+            stillSinceMs > 0L && fix.fixAtMs - stillSinceMs >= ARRIVAL_STILL_MS
+        ) {
+            arrive(state, route)
+            return
+        }
+
+        if (best.distanceM > RouteMatcher.offRouteM(speedMps, fix.accuracyM)) {
+            offRouteFixes++
+            if (offRouteFixes >= RouteMatcher.offRouteFixes(speedMps) && !state.rerouting && fix.fixAtMs >= nextRerouteAtMs) {
+                reroute(p)
+            }
+            return
+        }
+        // A match far behind the last accepted one is a GPS jump or driving back along the road, not progress.
+        // Counting it as off-route (rather than rewinding progress) keeps the greyed-out part of the route stable.
+        if (bestIdx < progressIndex - MATCH_BACK_TOLERANCE) {
+            offRouteFixes++
+            if (offRouteFixes >= RouteMatcher.offRouteFixes(speedMps) && !state.rerouting && fix.fixAtMs >= nextRerouteAtMs) {
+                reroute(p)
+            }
+            return
+        }
+        offRouteFixes = 0
+        rerouteSpoken = false
+        progressIndex = bestIdx
+
+        // Driving against the matched segment while moving is wrong-way driving. Three fresh fixes in a row are
+        // needed so a compass glitch does not announce a U-turn; the driver is told once per episode and the route
+        // is re-computed from the current position (subject to the normal reroute/retry gates).
+        val segmentM = Geo.distance(route.shape[bestIdx], route.shape[bestIdx + 1])
+        val wrongWay = bearing != null && speedMps >= RouteMatcher.MIN_HEADING_SPEED && segmentM > 3.0 &&
+            RouteMatcher.angleBetween(Geo.bearing(route.shape[bestIdx], route.shape[bestIdx + 1]), bearing) > WRONG_WAY_DEG
+        if (wrongWay) {
+            wrongWayFixes++
+            if (wrongWayFixes >= WRONG_WAY_FIXES) {
+                if (!wrongWayAnnounced) {
+                    wrongWayAnnounced = true
+                    voice.speak(text(R.string.wrong_way_uturn_voice), SpeechPriority.NAVIGATION)
+                }
+                if (!_ui.value.rerouting && fix.fixAtMs >= nextRerouteAtMs) reroute(p)
+                return
+            }
+        } else {
+            wrongWayFixes = 0
+            wrongWayAnnounced = false
+        }
+
+        lastMatchAtMs = fix.fixAtMs
+        lastMatchSpeedMps = speedMps
+
+        val travelled = route.cumulative[bestIdx] +
+            best.fraction * (route.cumulative[bestIdx + 1] - route.cumulative[bestIdx])
+        val remaining = (route.distanceM - travelled).coerceAtLeast(0.0)
+        lastRemainingM = remaining
+        eta.onFix(fix.fixAtMs, speedMps)
+        val plannedS = route.remainingTimeS(travelled)
+
+        if (remaining <= ARRIVAL_M) {
+            arrive(state, route)
+            return
+        }
+
+        // A planned stop counts as passed once the vehicle came within reach of it and then left it behind (or stood there),
+        // or when the driver is clearly past it; the match index alone is not enough after a GPS jump.
+        route.stopIndices.forEachIndexed { i, stopIdx ->
+            if (i < state.stopsPassed) return@forEachIndexed
+            val stopPoint = route.shape[stopIdx.coerceIn(0, route.shape.lastIndex)]
+            if (Geo.distance(p, stopPoint) <= STOP_REACH_M) visitedStops += i
+        }
+
+        val next = route.maneuvers.indexOfFirst { it.beginIndex > bestIdx }
+            .takeIf { it >= 0 } ?: route.maneuvers.lastIndex
+        val maneuver = route.maneuvers[next]
+        val distToNext = (route.cumulative[maneuver.beginIndex.coerceAtMost(route.shape.lastIndex)] - travelled)
+            .coerceAtLeast(0.0)
+
+        // A manoeuvre was just passed: on a long stretch say how far the road goes on ("continue for 2 km").
+        if (lastNext in 1 until next) {
+            val done = route.maneuvers[lastNext]
+            if (done.postVerbal.isNotBlank() && done.lengthM >= PromptSchedule.POST_MIN_M && distToNext > PromptSchedule.nearM(speedMps) + 50 && spoken.add(lastNext * 10 + 4)) {
+                voice.speak(done.postVerbal, SpeechPriority.NAVIGATION)
+            }
+        }
+        lastNext = next
+
+        // Far warning with the distance ("in 800 metres, turn right"); skipped when it would land on the full instruction.
+        if (distToNext < PromptSchedule.alertM(speedMps) && maneuver.alert.isNotBlank() && spoken.add(next * 10)) {
+            if (PromptSchedule.alertWorthIt(distToNext, speedMps)) {
+                val dist = SpokenDistance.text(distToNext, miles(), text, locale())
+                voice.speak(String.format(locale(), text(R.string.alert_distance_fmt), dist, maneuver.alert), SpeechPriority.NAVIGATION)
+            }
+        }
+        // A call swallowed this manoeuvre's instruction earlier: read it once the line is free, while it is still ahead.
+        if (missedPrompt != next) missedPrompt = -1
+        if (missedPrompt == next && !inCall() && spoken.add(next * 10 + 5)) {
+            missedPrompt = -1
+            voice.speak(withFollowUp(route, next), SpeechPriority.NAVIGATION)
+        }
+        // The full instruction about 11 s out. On a call: a vibration cue instead, the words wait for the call to end.
+        if (distToNext < PromptSchedule.nearM(speedMps) && spoken.add(next * 10 + 1)) {
+            lastNearAtMs = fix.fixAtMs
+            if (inCall()) { cue(); missedPrompt = next }
+            else voice.speak(if (maneuver.isStop) text(R.string.stop_approaching) else withFollowUp(route, next), SpeechPriority.NAVIGATION)
+        }
+        // The short "now" cue at the turn itself; not for arrivals and stops, and not right on top of the full instruction.
+        if (!maneuver.isStop && maneuver.type !in ARRIVE_TYPES && distToNext <= PromptSchedule.nowM(speedMps) &&
+            fix.fixAtMs - lastNearAtMs >= PromptSchedule.NOW_MIN_GAP_MS && spoken.add(next * 10 + 3)) {
+            if (inCall()) cue() else voice.speak(maneuver.alert.ifBlank { maneuver.verbal }, SpeechPriority.NAVIGATION)
+        }
+        // "Reached" only at the stop itself, not hundreds of metres before it.
+        if (maneuver.isStop && distToNext <= ARRIVAL_M && spoken.add(next * 10 + 2)) voice.speak(text(R.string.stop_arrived), SpeechPriority.NAVIGATION)
+
+        _ui.update {
+            it.copy(
+                maneuverIndex = next,
+                progressIndex = bestIdx,
+                progressFraction = best.fraction,
+                stopsPassed = it.stopsPassed.coerceAtLeast(route.stopIndices.withIndex().count { (i, s) ->
+                    val stopAtM = route.cumulative[s.coerceIn(0, route.shape.lastIndex)]
+                    val beyondM = travelled - stopAtM
+                    (i in visitedStops && (beyondM > 0 || (stillSinceMs > 0L && fix.fixAtMs - stillSinceMs >= STOP_DWELL_MS))) || beyondM >= STOP_SKIPPED_M
+                }),
+                distToNextM = distToNext.toInt(),
+                remainingM = remaining.toInt(),
+                remainingS = eta.remainingS(remaining, plannedS),
+                etaDrift = eta.drifts(remaining, plannedS),
+            )
+        }
+    }
+
+    private fun arrive(state: NavUi, route: Route) {
+        // Valhalla's arrival sentence names the side ("your destination is on the right"); fall back to the plain text.
+        val spoken = if (state.finalDestination != null) text(R.string.stop_arrived)
+        else route.maneuvers.lastOrNull()?.verbal?.takeIf { it.isNotBlank() } ?: text(R.string.arrived)
+        voice.speak(spoken, SpeechPriority.NAVIGATION)
+        trackJob?.cancel()
+        invalidateRoute()
+        _ui.update { it.copy(navigating = false, arrived = true, rerouting = false, guidanceDegraded = false, remainingM = 0, remainingS = 0, distToNextM = 0, termination = NavigationTermination.ARRIVED) }
+    }
+
+    /** Called on the clock while guiding: no fix for [ARRIVAL_GPS_LOST_MS] with the last one at the door means arrived. */
+    fun checkArrivalWithoutFix(nowMs: Long) {
+        val state = _ui.value
+        val route = state.route ?: return
+        if (!state.navigating || lastFixAtMs <= 0L) return
+        if (nowMs - lastFixAtMs >= ARRIVAL_GPS_LOST_MS && lastNearEndM <= ARRIVAL_GPS_LOST_M &&
+            lastRemainingM <= ARRIVAL_GPS_LOST_REMAINING_M
+        ) {
+            arrive(state, route)
+        }
+    }
+
+    /** "Turn right now, then left": a second turn closer than [THEN_M] is announced together with the first. */
+    private fun withFollowUp(route: Route, index: Int): String {
+        val m = route.maneuvers[index]
+        val following = route.maneuvers.getOrNull(index + 1) ?: return m.verbal
+        if (m.lengthM >= THEN_M || following.type in ARRIVE_TYPES || following.verbal.isBlank()) return m.verbal
+        return "${m.verbal.trimEnd('.', ' ')}, ${text(R.string.then_voice)} ${following.verbal.trimEnd('.', ' ')}"
+    }
+
+    private fun reroute(at: GeoPoint, countFailures: Boolean = true) {
+        val dest = _ui.value.destination ?: return
+        wrongWayFixes = 0
+        // Ask from where the vehicle will be when the answer comes, not where it was when it left the road.
+        val from = leadPoint(at, location.value)
+        _ui.update { it.copy(rerouting = true) }
+        if (!rerouteSpoken) {
+            rerouteSpoken = true
+            voice.speak(text(R.string.rerouting_voice), SpeechPriority.NAVIGATION)
+        }
+        val generation = invalidateRoute()
+        val detour = _ui.value.finalDestination != null
+        // On the way to a fuel stop the planned stops belong to the leg after it and stay as they are.
+        val ahead = if (detour) _ui.value.stops else _ui.value.stops.drop(_ui.value.stopsPassed)
+        routeJob = scope.launch {
+            val result = routeResult(from, dest.point, stops = if (detour) emptyList() else ahead)
+            if (generation != routeGeneration) return@launch
+            (result ?: Result.failure(IllegalStateException("routing timeout")))
+                .onSuccess { route ->
+                    progressIndex = 0
+                    // Keep the frozen door distance: a reroute to the same destination during a
+                    // stop must not hide arrival at the car park beside the road.
+                    offRouteFixes = 0
+                    nextRerouteAtMs = 0L
+                    rerouteFailures = 0
+                    wrongWayFixes = 0
+                    wrongWayAnnounced = false
+                    spoken.clear()
+                    lastNext = -1
+                    visitedStops.clear()
+                    markRouteComputed()
+                    val wasDegraded = _ui.value.guidanceDegraded
+                    _ui.update { it.copy(route = route, stops = ahead, stopsPassed = 0, rerouting = false, guidanceDegraded = false, progressIndex = 0, progressFraction = 0.0) }
+                    // Back online: say once that the route is current again.
+                    if (wasDegraded) voice.speak(text(R.string.route_updated_voice), SpeechPriority.NAVIGATION)
+                }
+                .onFailure {
+                    offRouteFixes = 0
+                    // Offline or the server is busy: try again in a few seconds, not on every fourth fix.
+                    nextRerouteAtMs = location.value.fixAtMs + REROUTE_RETRY_MS
+                    if (countFailures) {
+                        rerouteFailures++
+                        val degradedNow = rerouteFailures >= DEGRADED_AFTER_FAILURES && !_ui.value.guidanceDegraded
+                        _ui.update { it.copy(rerouting = false, guidanceDegraded = it.guidanceDegraded || degradedNow) }
+                        // Told once: the old route stays on screen and guidance follows it; retries go on quietly.
+                        if (degradedNow) voice.speak(text(R.string.reroute_unavailable_voice), SpeechPriority.NAVIGATION)
+                    } else {
+                        // A language refresh is not a routing failure; it must not degrade route guidance.
+                        _ui.update { it.copy(rerouting = false) }
+                    }
+                }
+        }
+    }
+
+    /**
+     * The Android app language changed while this process stayed alive. Road instructions come from
+     * the routing service, so the current route is fetched again in the new language; a failed
+     * refresh keeps the old route usable. TTS is re-targeted by its owner before this is called.
+     *
+     * The config change usually arrives while the driver is in system Settings, where the app may not
+     * be receiving GPS updates and another route request may still be in flight. The refresh therefore
+     * waits for a fresh fix and for the current route operation to finish instead of being dropped.
+     */
+    fun onGuidanceLanguageChanged() {
+        val initial = _ui.value
+        if (shutDown) return
+        // A route still being calculated has no geometry yet, but it was requested in the old language.
+        if (initial.route == null && !initial.loading && !initial.rerouting) return
+        languageRefreshPending = true
+        if (languageRefreshJob?.isActive == true) return
+        languageRefreshJob = scope.launch {
+            while (languageRefreshPending && !shutDown) {
+                val state = _ui.value
+                if (state.arrived || state.termination != NavigationTermination.NONE) {
+                    languageRefreshPending = false
+                    break
+                }
+                if (state.loading || state.rerouting) {
+                    _ui.first { !it.loading && !it.rerouting }
+                    continue
+                }
+                if (state.route == null) {
+                    languageRefreshPending = false
+                    break
+                }
+                val from = here()
+                if (from == null) {
+                    locationUpdates.first { it.hasFreshFix(nowMs(), nowElapsedMs?.invoke()) }
+                    continue
+                }
+                languageRefreshPending = false
+                if (state.navigating) reroute(from, countFailures = false)
+                else refreshPreviewLanguage(from)
+                break
+            }
+        }
+    }
+
+    /** Preview/cached route: fetch the same trip in the new language, keeping the old one on failure. */
+    private fun refreshPreviewLanguage(from: GeoPoint) {
+        val state = _ui.value
+        val dest = state.destination ?: return
+        if (state.finalDestination != null) {
+            // A fuel leg keeps the planned stops for the next leg; the leg itself has none.
+            refreshPreviewRoute(from, dest, emptyList(), normalizeStops = false)
+        } else {
+            refreshPreviewRoute(from, dest, state.stops.drop(state.stopsPassed), normalizeStops = true)
+        }
+    }
+
+    private fun refreshPreviewRoute(from: GeoPoint, dest: Place, stops: List<Place>, normalizeStops: Boolean) {
+        stopCachedEligibility()
+        val generation = invalidateRoute()
+        _ui.update { it.copy(loading = true) }
+        routeJob = scope.launch {
+            val result = try {
+                routeResult(from, dest.point, stops = stops)
+            } catch (cancelled: CancellationException) {
+                if (generation == routeGeneration) _ui.update { it.copy(loading = false) }
+                throw cancelled
+            }
+            if (generation != routeGeneration) return@launch
+            val route = result?.getOrNull()
+            if (route == null) {
+                // Offline or the server is busy: the old route and its instructions stay usable.
+                _ui.update { it.copy(loading = false) }
+                return@launch
+            }
+            markRouteComputed()
+            _ui.update {
+                it.copy(
+                    route = route,
+                    choices = emptyList(),
+                    loading = false,
+                    error = null,
+                    stops = if (normalizeStops) stops else it.stops,
+                    stopsPassed = if (normalizeStops) 0 else it.stopsPassed,
+                    progressIndex = 0,
+                    progressFraction = 0.0,
+                    maneuverIndex = 0,
+                    cachedRoute = false,
+                    cachedPreview = false,
+                    cachedPreviewStartBlocked = false,
+                    cachedPreviewRefreshFailed = false,
+                    cachedRouteNeedsNetwork = false,
+                    cachedPreviewMapCoverage = CachedRouteMapCoverage.UNKNOWN,
+                )
+            }
+            loadChoices(generation, from, dest.point, route)
+        }
+    }
+
+    fun shutdown() {
+        shutDown = true
+        languageRefreshPending = false
+        languageRefreshJob?.cancel()
+        languageRefreshJob = null
+        stopCachedEligibility()
+        searchJob?.cancel()
+        reverseJob?.cancel()
+        reverseJob = null
+        trackJob?.cancel()
+        fuelJob?.cancel()
+        invalidateRoute()
+        voice.shutdown()
+    }
+
+    companion object {
+        private const val ROUTE_TIMEOUT_MS = 30_000L
+        private const val SEARCH_GAP_MS = 1_000L
+        const val MATCH_WINDOW = 80
+        const val ARRIVAL_M = 25.0
+        const val THEN_M = 250.0
+        private val ARRIVE_TYPES = 4..7
+        const val REROUTE_RETRY_MS = 10_000L
+        /** Seconds of travel the re-route start is moved ahead, roughly the routing round trip. */
+        const val REROUTE_LEAD_S = 1.5
+        /** Two failed re-routes in a row: the driver is told the route cannot be updated. */
+        const val DEGRADED_AFTER_FAILURES = 2
+        /** Arrival by standing still near the end, and by losing GPS at the door. */
+        const val STILL_KMH = 5
+        const val ARRIVAL_STILL_M = 60.0
+        const val ARRIVAL_STILL_MS = 15_000L
+        /** A mid-route pass within [ARRIVAL_STILL_M] of the destination is not an arrival unless this little is left. */
+        const val ARRIVAL_STILL_REMAINING_M = 150.0
+        const val ARRIVAL_GPS_LOST_M = 100.0
+        const val ARRIVAL_GPS_LOST_REMAINING_M = 200.0
+        const val ARRIVAL_GPS_LOST_MS = 20_000L
+        const val ARRIVAL_WATCH_MS = 5_000L
+        /** A route preview older than this cannot start: the road it was computed from may be far behind. */
+        const val ROUTE_STALE_MS = 10 * 60_000L
+        /** Matches up to this many segments behind progress are accepted; further back is treated as off-route. */
+        const val MATCH_BACK_TOLERANCE = 2
+        /** Bearing mismatch over this many degrees, for this many fresh fixes in a row, is wrong-way driving. */
+        const val WRONG_WAY_DEG = 120.0
+        const val WRONG_WAY_FIXES = 3
+        /** A stop is visited within this distance; passed when left behind, or after dwelling; skipped when this far beyond. */
+        const val STOP_REACH_M = 40.0
+        const val STOP_DWELL_MS = 10_000L
+        const val STOP_SKIPPED_M = 300.0
+        /** Cached preview may only start near the beginning of the saved route, never at an old stale position. */
+        const val CACHED_START_MAX_ALONG_M = 50.0
+        const val CACHED_START_SEARCH_SEGMENTS = 20
+    }
+}

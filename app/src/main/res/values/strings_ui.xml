@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strings for the UI/accessibility pass; kept separate so it never collides with other batches. -->
+<resources>
+    <string name="stop_confirm_title">End the trip?</string>
+    <string name="stop_confirm_message">Active navigation will end. This cannot be undone.</string>
+    <string name="stop_confirm_action">End</string>
+    <string name="stop_confirm_cancel">Cancel</string>
+    <string name="nav_quick_action_desc">%1$s · %2$s</string>
+    <string name="speed_limit_warning_units">Speed limit %1$d %2$s, slow down</string>
+    <string name="map_credit_a11y">Map data © OpenStreetMap and OpenFreeMap. Tap for copyright information and the fixthemap error report.</string>
+    <string name="map_credit_action">Open map data links</string>
+    <string name="map_credit_copyright">OpenStreetMap copyright and attribution</string>
+    <string name="map_credit_fixthemap">Report a map error (fixthemap)</string>
+    <string name="speed_readout_desc">Speed: %1$s %2$s</string>
+    <string name="offline_downloads_unavailable">New offline areas cannot be downloaded: provider limits are not verified. Saved areas and the live map keep working.</string>
+    <string name="call_hangup_needs_dialer">On this Android version RideDeck must be the default phone app to end a call.</string>
+    <string name="call_hangup_permission_missing">Phone permission is required to end a call; grant it in system settings.</string>
+    <string name="key_space">Space</string>
+    <string name="speed_limit_a11y">Speed limit %1$d</string>
+    <string name="speed_over_label">OVER</string>
+    <string name="speed_over_state">Over speed limit</string>
+    <string name="nav_empty_hint">Save Home or Work to jump straight in, or pick a spot on the map.</string>
+    <string name="nav_pick_on_map">Pick on map</string>
+    <string name="media_no_player">No compatible music app found</string>
+    <string name="save_place_add_desc">Save place</string>
+    <string name="save_place_remove_desc">Remove saved place</string>
+    <string name="delete_place_confirm_title">Remove saved place?</string>
+    <string name="delete_place_action">Remove</string>
+    <string name="remove_stop_desc">Remove stop</string>
+    <string name="recents_undo">Undo</string>
+    <string name="recents_cleared_undo">Recent searches cleared</string>
+    <string name="sos_remove_confirm_title">Remove emergency contact?</string>
+    <string name="speed_trips_hint">Trips ›</string>
+    <string name="speed_trips_action">Open trip history</string>
+    <string name="phone_perm_denied_body">Contacts permission was denied permanently. Open system settings to allow it.</string>
+    <string name="debug_sim_1x">Simulate (1x)</string>
+    <string name="debug_sim_4x">Simulate (4x)</string>
+    <string name="unit_m">m</string>
+    <string name="unit_ft">ft</string>
+    <string name="unit_km">km</string>
+    <string name="unit_mi">mi</string>
+    <string name="marker_color_blue">Blue</string>
+    <string name="marker_color_red">Red</string>
+    <string name="marker_color_green">Green</string>
+    <string name="marker_color_amber">Amber</string>
+    <string name="marker_color_white">White</string>
+    <string name="marker_color_cyan">Cyan</string>
+    <string name="marker_color_violet">Violet</string>
+</resources>

@@ -1,0 +1,1996 @@
+package com.ridedeck.app.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import com.ridedeck.app.data.HelmetBatteryState
+import com.ridedeck.app.util.HelmetTapAction
+
+import com.ridedeck.app.util.Prefs
+import com.ridedeck.app.util.NavApp
+import com.ridedeck.app.util.installedNavApps
+import com.ridedeck.app.util.startExternalNav
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import com.ridedeck.app.util.Units
+import kotlin.math.roundToInt
+import com.ridedeck.app.data.SpeedLimitMath
+import com.ridedeck.app.data.Geo
+import com.ridedeck.app.data.CameraPlan
+import com.ridedeck.app.data.DebugSim
+import com.ridedeck.app.data.DetourContext
+import com.ridedeck.app.data.DetourQuoteUi
+import com.ridedeck.app.data.DetourStatus
+import com.ridedeck.app.data.DetourUnavailableReason
+import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
+import com.ridedeck.app.data.PlaceKind
+import com.ridedeck.app.data.hasFreshFix
+import com.ridedeck.app.data.SavedPlace
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocalGasStation
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.ZoomOutMap
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ridedeck.app.R
+import com.ridedeck.app.data.FuelStation
+import com.ridedeck.app.data.FuelUi
+import com.ridedeck.app.data.GeoPoint
+import com.ridedeck.app.data.CachedRouteMapCoverage
+import com.ridedeck.app.data.LocationState
+import com.ridedeck.app.data.NavUi
+import com.ridedeck.app.data.NavigationController
+import com.ridedeck.app.data.Place
+import com.ridedeck.app.data.Route
+import com.ridedeck.app.data.RouteOptions
+import android.text.format.DateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.BackgroundLayer
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.expressions.Expression.get
+import org.maplibre.android.style.layers.FillLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.layers.PropertyFactory.backgroundColor
+import org.maplibre.android.style.layers.PropertyFactory.fillColor
+import org.maplibre.android.style.layers.PropertyFactory.fillOutlineColor
+import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
+import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
+import org.maplibre.android.style.layers.PropertyFactory.iconImage
+import org.maplibre.android.style.layers.PropertyFactory.iconPitchAlignment
+import org.maplibre.android.style.layers.PropertyFactory.iconRotate
+import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
+import org.maplibre.android.style.layers.PropertyFactory.iconSize
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory.circleColor
+import org.maplibre.android.style.layers.PropertyFactory.circleOpacity
+import org.maplibre.android.style.layers.PropertyFactory.circleRadius
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
+import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
+import org.maplibre.android.style.layers.PropertyFactory.lineCap
+import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineJoin
+import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
+
+internal fun styleUrl(isDay: Boolean, apiKey: String = Prefs.DEFAULT_MAPTILER_KEY): String {
+    val key = apiKey.trim().ifEmpty { Prefs.DEFAULT_MAPTILER_KEY }
+    return if (key.isNotEmpty()) {
+        val styleName = if (isDay) "streets-v2" else "dataviz-dark"
+        "https://api.maptiler.com/maps/$styleName/style.json?key=$key"
+    } else {
+        "https://tiles.openfreemap.org/styles/" + if (isDay) "bright" else "dark"
+    }
+}
+internal const val OVERVIEW_MS = 8_000L
+internal const val SRC_ROUTE = "route"
+internal const val SRC_ROUTE_DONE = "route-done"
+internal const val SRC_ROUTE_ALT = "route-alt"
+internal const val SRC_TURN = "route-turn"
+internal const val SRC_DEST = "dest"
+internal const val SRC_ME = "me"
+internal const val SRC_FUEL = "fuel"
+
+private const val SAVED_SPOT_M = 30.0
+private const val FULL_FPS = 60
+private const val LOW_POWER_FPS = 20
+
+/** Widest the map panel gets; on narrower screens it gives way instead of covering the map controls. */
+internal val MAP_PANEL_MAX_WIDTH = 380.dp
+/** Narrowest panel that still holds the query row and primary actions legibly. */
+internal val MAP_PANEL_MIN_WIDTH = 200.dp
+/** Horizontal speed/limit cluster + gaps; only used when the actual map parent is wide enough. */
+internal val MAP_HORIZONTAL_CONTROLS_RESERVE = 190.dp
+/** Stacked speed/limit cluster + gaps for narrow map parents. */
+internal val MAP_STACKED_CONTROLS_RESERVE = 104.dp
+internal val MAP_STACKED_CONTROLS_BELOW = 570.dp
+
+/** Panels and the speed cluster stop sharing a row on narrower map parents. */
+internal fun mapUsesStackedSpeedControls(available: Dp): Boolean = available < MAP_STACKED_CONTROLS_BELOW
+
+/**
+ * Panel width from the **actual map parent width** (already inside the dashboard's dock/safe area),
+ * never from the device configuration. Always `0.dp..available`: when the parent is narrower than the
+ * readable minimum plus the control reserve, the panel shrinks (and the stacked controls overlay it)
+ * instead of being clipped at a width the parent does not have.
+ */
+internal fun mapPanelWidth(available: Dp): Dp {
+    val bounded = available.coerceAtLeast(0.dp)
+    val reserve = if (mapUsesStackedSpeedControls(bounded)) MAP_STACKED_CONTROLS_RESERVE else MAP_HORIZONTAL_CONTROLS_RESERVE
+    val fit = bounded - reserve
+    val width = if (fit > 0.dp) fit else bounded
+    return minOf(MAP_PANEL_MAX_WIDTH, bounded, width)
+}
+
+@Composable
+fun MapScreen(
+    nav: NavigationController,
+    locationState: StateFlow<LocationState>,
+    speedKmh: Int,
+    /** No typing while driving; decided by the motion state (hysteresis, unknown keeps the last answer), not a raw speed. */
+    inputLocked: Boolean,
+    modifier: Modifier = Modifier,
+    speedShown: Int? = null,
+    speedLimit: Int?,
+    isDay: Boolean,
+    lowPower: Boolean,
+    places: List<SavedPlace>,
+    onSavePlace: (PlaceKind, Place) -> Unit,
+    onRemovePlace: (SavedPlace) -> Unit,
+    onClose: () -> Unit,
+    onStartNavigation: () -> Unit,
+    onContinueNavigation: () -> Unit,
+    recents: List<Place> = emptyList(),
+    onClearRecents: () -> Unit = {},
+    /** Explicit user retry for a saved trip with missing geometry; null means text only, never a fake target. */
+    onRetryCachedNetwork: (() -> Unit)? = null,
+    detourUi: DetourQuoteUi? = null,
+    onCalculateDetour: ((Place) -> Unit)? = null,
+    onCloseDetour: () -> Unit = {},
+    helmetBattery: HelmetBatteryState? = null,
+    helmetTapAction: HelmetTapAction = HelmetTapAction.ONLY_WHEN_DISCONNECTED,
+    onHelmetTap: () -> Unit = {},
+    autoMinimizeSec: Int = 15,
+    remainingFuelKm: Int? = null,
+    reserveLow: Boolean = false,
+    fuelCoffeeDetourEnabled: Boolean = true,
+    rainTouchLockEnabled: Boolean = false,
+    rainLocked: Boolean = false,
+    onToggleRainLock: () -> Unit = {},
+    parkedPin: GeoPoint? = null,
+    onWalkToBike: () -> Unit = {},
+    onDismissParkedPin: () -> Unit = {},
+) {
+    val ui by nav.ui.collectAsStateWithLifecycle()
+    var interactionTick by remember { mutableIntStateOf(0) }
+    var minimized by remember { mutableStateOf(false) }
+    LaunchedEffect(interactionTick, ui.navigating, autoMinimizeSec) {
+        if (!ui.navigating || autoMinimizeSec <= 0) {
+            minimized = false
+            return@LaunchedEffect
+        }
+        minimized = false
+        kotlinx.coroutines.delay(autoMinimizeSec * 1000L)
+        minimized = true
+    }
+    val fuel by nav.fuel.collectAsStateWithLifecycle()
+    val options by nav.options.collectAsStateWithLifecycle()
+    val me by locationState.collectAsStateWithLifecycle()
+    var selectedDetourStation by remember { mutableStateOf<Place?>(null) }
+    val selectedDetourUi = detourQuoteForSelection(selectedDetourStation, detourUi)
+    LaunchedEffect(fuel.visible) {
+        if (!fuel.visible) {
+            selectedDetourStation = null
+            onCloseDetour()
+        }
+    }
+    val herePoint = me.takeIf { it.hasFreshFix(System.currentTimeMillis()) }?.let { GeoPoint(it.lat, it.lon) }
+    val context = LocalContext.current
+    // The full map follows the phone's own refresh rate; only the hot-phone mode slows it down.
+    val display = LocalView.current.display
+    val fullFps = remember(display) {
+        display?.supportedModes?.maxOfOrNull { it.refreshRate }?.roundToInt()?.coerceAtLeast(FULL_FPS) ?: FULL_FPS
+    }
+
+    val mapView = remember {
+        MapLibre.getInstance(context)
+        MapView(context)
+    }
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    var styleReady by remember { mutableStateOf(false) }
+    var centeredOnce by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf<Place?>(null) }
+    var typing by remember { mutableStateOf(false) }
+    // Ending an active ride is destructive and must not be one stray tap at speed.
+    var confirmStop by remember { mutableStateOf(false) }
+    val requestStop: () -> Unit = { confirmStop = true }
+    LaunchedEffect(inputLocked) { if (inputLocked) typing = false }
+
+    // A hot phone gets a calmer map: fewer frames per second; otherwise use the display's rate.
+    LaunchedEffect(lowPower, fullFps) { mapView.setMaximumFps(if (lowPower) LOW_POWER_FPS else fullFps) }
+
+    MapLifecycleEffect(mapView)
+    MarkerRefresh(map, styleReady)
+
+
+    // (Re)load the style when the map is ready or the day/night theme flips; layers are re-added on each load.
+    val maptilerKey = Prefs.maptilerApiKey(context)
+    LaunchedEffect(map, isDay, maptilerKey) {
+        val m = map ?: return@LaunchedEffect
+        styleReady = false
+        m.setStyle(Style.Builder().fromUri(styleUrl(isDay, maptilerKey))) { style ->
+            addMapLayers(style, isDay)
+            styleReady = true
+        }
+    }
+
+    // My position marker and the navigation chase camera are drawn per frame (see SmoothFollow).
+    var overview by remember { mutableStateOf(false) }
+    var addingStop by remember { mutableStateOf(false) }
+    val pose = CameraPlan.pose(speedKmh, if (ui.navigating) ui.distToNextM else 0)
+    var camZoom by remember { mutableStateOf(pose.zoom) }
+    var camTilt by remember { mutableStateOf(pose.tilt) }
+    LaunchedEffect(pose) {
+        while (kotlin.math.abs(camZoom - pose.zoom) > 0.01 || kotlin.math.abs(camTilt - pose.tilt) > 0.1) {
+            camZoom = CameraPlan.ease(camZoom, pose.zoom)
+            camTilt = CameraPlan.ease(camTilt, pose.tilt)
+            kotlinx.coroutines.delay(100)
+        }
+    }
+    SmoothFollow(
+        map, mapView, styleReady, me,
+        follow = ui.navigating && !overview,
+        zoom = camZoom,
+        tilt = camTilt,
+        padTopFraction = 0.28,
+        padLeftFraction = if (ui.navigating) 0.14 else 0.0,
+        maxFps = if (lowPower) LOW_POWER_FPS else fullFps,
+        route = ui.route.takeIf { ui.navigating },
+        progressIndex = ui.progressIndex,
+        progressFraction = ui.progressFraction,
+    )
+
+    LaunchedEffect(styleReady, me.fixAtMs, ui.navigating) {
+        val m = map ?: return@LaunchedEffect
+        if (!styleReady || me.fixAtMs == 0L) return@LaunchedEffect
+        val target = LatLng(me.lat, me.lon)
+        when {
+            ui.navigating -> {}
+            !centeredOnce -> {
+                centeredOnce = true
+                m.moveCamera(CameraUpdateFactory.newLatLngZoom(target, 15.0))
+            }
+        }
+    }
+
+    // Route line: grey behind the driver, blue ahead. The effect is keyed on the segment index only:
+    // progressFraction moves at GPS rate (1 Hz) and re-serialising the whole remaining route GeoJSON
+    // on the main thread for each fix is wasted work. The split can lag by at most one segment; the
+    // marker and chase camera keep using the precise fraction. A style/route change still redraws.
+    LaunchedEffect(styleReady, ui.route, ui.progressIndex) {
+        val style = map?.style?.takeIf { styleReady } ?: return@LaunchedEffect
+        showRoute(style, ui.route, ui.progressIndex, ui.progressFraction)
+    }
+
+    // The stretch around the next manoeuvre, drawn bright over the route so the turn reads at a glance.
+    LaunchedEffect(styleReady, ui.route, ui.navigating, ui.maneuverIndex) {
+        val style = map?.style?.takeIf { styleReady } ?: return@LaunchedEffect
+        val route = ui.route
+        val m = route?.maneuvers?.getOrNull(ui.maneuverIndex)
+        val src = style.getSourceAs<GeoJsonSource>(SRC_TURN)
+        if (!ui.navigating || route == null || m == null || m.type in 4..7 || m.type == 1) {
+            src?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+        } else {
+            val part = Geo.slice(route.shape, route.cumulative, m.beginIndex, 60.0, 45.0)
+            src?.setGeoJson(Feature.fromGeometry(LineString.fromLngLats(part.map { Point.fromLngLat(it.lon, it.lat) })))
+        }
+    }
+
+    LaunchedEffect(styleReady, ui.choices, ui.route) {
+        val style = map?.style?.takeIf { styleReady } ?: return@LaunchedEffect
+        showAlternatives(style, if (ui.navigating) emptyList() else ui.choices, ui.route)
+    }
+
+    // Overview during guidance: the whole remaining route for a few seconds, then back to the chase camera.
+    LaunchedEffect(overview, ui.navigating) {
+        if (!overview) return@LaunchedEffect
+        val m = map
+        val route = ui.route
+        if (!ui.navigating || m == null || route == null) { overview = false; return@LaunchedEffect }
+        val bounds = LatLngBounds.Builder().apply {
+            include(LatLng(me.lat, me.lon))
+            route.shape.drop(ui.progressIndex).forEach { include(LatLng(it.lat, it.lon)) }
+        }.build()
+        // Clear of the panel on the left and the round buttons on the right.
+        m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, 120, 420, 120, 140), 700)
+        kotlinx.coroutines.delay(OVERVIEW_MS)
+        overview = false
+    }
+    LaunchedEffect(ui.navigating) { if (!ui.navigating) overview = false }
+
+    // Destination pin (the preview camera is framed inside the layout, where the panel width is known).
+    LaunchedEffect(styleReady, ui.route, ui.destination, ui.stops, ui.stopsPassed) {
+        val m = map ?: return@LaunchedEffect
+        if (!styleReady) return@LaunchedEffect
+        val style = m.style ?: return@LaunchedEffect
+        val dest = ui.destination
+        val destSource = style.getSourceAs<GeoJsonSource>(SRC_DEST)
+        if (dest != null) destSource?.setGeoJson(FeatureCollection.fromFeatures(
+            (ui.stops.drop(ui.stopsPassed).map { it.point } + dest.point).map { Feature.fromGeometry(Point.fromLngLat(it.lon, it.lat)) }
+        ))
+        else destSource?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+    }
+
+    // Fuel station markers while the list is open.
+    LaunchedEffect(styleReady, fuel.stations, fuel.visible) {
+        val m = map ?: return@LaunchedEffect
+        if (!styleReady) return@LaunchedEffect
+        val features = if (fuel.visible) fuel.stations.map { Feature.fromGeometry(Point.fromLngLat(it.place.point.lon, it.place.point.lat)) } else emptyList()
+        m.style?.getSourceAs<GeoJsonSource>(SRC_FUEL)?.setGeoJson(FeatureCollection.fromFeatures(features))
+    }
+
+    // Leaving navigation: flatten the camera back to a north-up overview.
+    LaunchedEffect(ui.navigating) {
+        val m = map ?: return@LaunchedEffect
+        if (!ui.navigating && me.fixAtMs > 0 && centeredOnce) {
+            val camera = CameraPosition.Builder()
+                .target(LatLng(me.lat, me.lon)).zoom(15.0).tilt(0.0).bearing(0.0)
+                .padding(0.0, 0.0, 0.0, 0.0).build()
+            m.animateCamera(CameraUpdateFactory.newCameraPosition(camera), 700)
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(RoundedCornerShape(28.dp))
+            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(28.dp))
+            .pointerInput(ui.navigating, autoMinimizeSec) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        if (ev.changes.any { it.pressed }) {
+                            interactionTick++
+                            minimized = false
+                        }
+                    }
+                }
+            },
+    ) {
+        val panelWidth = mapPanelWidth(maxWidth)
+        val density = LocalDensity.current
+        // Preview framing needs the real panel width: the panel is dp-sized, while MapLibre's
+        // camera padding is in pixels. A fixed 520 px was only ~260 dp and let the start dot sit
+        // behind the translucent panel on dense landscape screens.
+        LaunchedEffect(styleReady, ui.route, ui.navigating, panelWidth, density) {
+            if (!styleReady || ui.navigating) return@LaunchedEffect
+            val m = map ?: return@LaunchedEffect
+            val route = ui.route?.takeIf { it.shape.size >= 2 } ?: return@LaunchedEffect
+            val bounds = LatLngBounds.Builder().apply {
+                route.shape.forEach { include(LatLng(it.lat, it.lon)) }
+            }.build()
+            val leftPad = with(density) { (panelWidth + 16.dp).roundToPx() }
+            m.animateCamera(CameraUpdateFactory.newLatLngBounds(bounds, leftPad, 140, 140, 140), 800)
+        }
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = {
+                mapView.also { mv ->
+                    mv.getMapAsync { m ->
+                        map = m
+                        m.uiSettings.isRotateGesturesEnabled = true
+                        // RideDeck's own close button occupies this corner; MapLibre's compass
+                        // otherwise peeks out from behind it while the camera is tilted.
+                        m.uiSettings.isCompassEnabled = false
+                        m.uiSettings.isLogoEnabled = false
+                        m.uiSettings.isAttributionEnabled = false
+                        m.addOnMapLongClickListener { latLng ->
+                            nav.selectPoint(GeoPoint(latLng.latitude, latLng.longitude))
+                            true
+                        }
+                    }
+                }
+            },
+        )
+
+        // Left side panel, CarPlay style.
+        Column(
+            modifier = Modifier.fillMaxHeight().width(panelWidth).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            val chosen = saving
+            // Reserve the status-chip space first; the panel takes the rest, so an error chip cannot be pushed off-screen.
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                chosen != null -> SaveChooser(
+                    place = chosen,
+                    onPick = { kind -> onSavePlace(kind, chosen); saving = null },
+                    onCancel = { saving = null },
+                )
+                fuel.visible -> FuelPanel(
+                    fuel = fuel,
+                    guiding = ui.navigating,
+                    onGo = nav::selectPlace,
+                    onAddStop = nav::addStop,
+                    onRetry = nav::findFuel,
+                    onClose = {
+                        selectedDetourStation = null
+                        onCloseDetour()
+                        nav.closeFuel()
+                    },
+                    detourStation = selectedDetourStation,
+                    detourQuote = selectedDetourUi,
+                    onSelectDetourStation = onCalculateDetour?.let { _ ->
+                        { place ->
+                            selectedDetourStation = if (selectedDetourStation == place) null else place
+                            onCloseDetour()
+                        }
+                    },
+                    onCalculateDetour = onCalculateDetour?.let { calculate ->
+                        { place ->
+                            selectedDetourStation = place
+                            onCloseDetour()
+                            calculate(place)
+                        }
+                    },
+                )
+                ui.navigating -> ManeuverBanner(ui)
+                ui.arrived -> ArrivedCard(
+                    next = ui.finalDestination,
+                    onContinue = onContinueNavigation,
+                    onDone = requestStop,
+                )
+                ui.cachedRouteNeedsNetwork && ui.route == null -> CachedRouteNeedsNetworkNotice(onRetry = onRetryCachedNetwork)
+                addingStop && ui.route != null && !ui.navigating -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, { addingStop = false; typing = false }, Modifier.fillMaxWidth())
+                    SearchPanel(
+                        ui = ui, locked = inputLocked, typing = typing,
+                        onFocus = { typing = true },
+                        onSearch = { typing = false; nav.search() },
+                        places = places,
+                        onSelect = { nav.addStop(it); addingStop = false; typing = false },
+                        onSave = { saving = it },
+                        onRemovePlace = onRemovePlace, recents = recents, onClearRecents = onClearRecents,
+                        onSuggestion = { typing = false; nav.onQueryChange(it); nav.search() },
+                        here = herePoint,
+                    )
+                }
+                ui.route != null -> RouteCard(
+                    ui, options, onOptions = nav::setOptions,
+                    canOpenExternal = !inputLocked,
+                    onStart = onStartNavigation, onCancel = nav::stopNavigation, onChoose = nav::chooseRoute,
+                    onRefreshCached = { nav.refreshCachedPreview() },
+                    onAddStop = { addingStop = true; nav.onQueryChange("") },
+                    onRemoveStop = nav::removeStop,
+                    saved = ui.destination?.let { d -> places.any { Geo.distance(it.place.point, d.point) < SAVED_SPOT_M } } == true,
+                    onSave = { ui.destination?.let { saving = it } },
+                )
+                else -> SearchPanel(
+                    here = herePoint,
+                    ui = ui,
+                    locked = inputLocked,
+                    typing = typing,
+                    onFocus = { typing = true },
+                    onSearch = { typing = false; nav.search() },
+                    places = places,
+                    onSelect = nav::selectPlace,
+                    onSave = { saving = it },
+                    onRemovePlace = onRemovePlace,
+                    recents = recents,
+                    onClearRecents = onClearRecents,
+                    onSuggestion = { typing = false; nav.onQueryChange(it); nav.search() },
+                )
+            }
+            }
+            // The search panel prints ui.error inside the panel; every other panel (route preview,
+            // save chooser, fuel, arrival) has no error line of its own, so the chip shows it too.
+            val searchPanelShowing = chosen == null && !fuel.visible && !ui.navigating && !ui.arrived &&
+                !ui.cachedRouteNeedsNetwork && (ui.route == null || addingStop)
+            MapStatusChips(
+                rerouting = ui.rerouting,
+                degraded = ui.guidanceDegraded,
+                error = ui.error,
+                navigating = ui.navigating,
+                idleError = !searchPanelShowing,
+            )
+            val online = rememberOnline(LocalContext.current)
+            val offlineAreas by com.ridedeck.app.data.OfflineMaps.areas.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { com.ridedeck.app.data.OfflineMaps.load(context) }
+            if (!online && me.hasFreshFix(System.currentTimeMillis()) && !com.ridedeck.app.data.OfflinePlan.covered(offlineAreas, GeoPoint(me.lat, me.lon))) {
+                Chip(stringResource(R.string.offline_uncovered), DeckColors.Orange)
+            }
+            if (!ui.navigating) MapCredit()
+        }
+
+        if (ui.navigating || parkedPin != null) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).width(panelWidth),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (parkedPin != null) {
+                    ParkedPinPill(
+                        onWalkToBike = onWalkToBike,
+                        onDismiss = onDismissParkedPin,
+                    )
+                }
+                if (ui.navigating) {
+                    TripBar(ui, minimized = minimized, onStop = requestStop)
+                    MapCredit()
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (helmetBattery != null) {
+                    HelmetBatteryPill(
+                        state = helmetBattery,
+                        tapAction = helmetTapAction,
+                        isDayMode = isDay,
+                        onTap = onHelmetTap,
+                    )
+                }
+                RoundIconButton(Icons.Rounded.Close, stringResource(R.string.message_dismiss), onClick = onClose)
+            }
+            if (!ui.arrived && (fuelCoffeeDetourEnabled || reserveLow)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!minimized && reserveLow && remainingFuelKm != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xD9D97706))
+                                .border(1.dp, Color(0xFFFBBF24), RoundedCornerShape(50))
+                                .clickable { if (fuel.visible) nav.closeFuel() else nav.findFuel() }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = "Fuel • $remainingFuelKm km",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (minimized && remainingFuelKm != null) {
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(Color(0xD9161922))
+                                .border(1.dp, if (reserveLow) Color(0xFFF59E0B) else Color(0x38FFFFFF), RoundedCornerShape(28.dp))
+                                .clickable { if (fuel.visible) nav.closeFuel() else nav.findFuel() }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalGasStation,
+                                contentDescription = stringResource(R.string.fuel_title),
+                                tint = if (reserveLow) Color(0xFFFBBF24) else Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                text = "$remainingFuelKm km",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        RoundIconButton(Icons.Rounded.LocalGasStation, stringResource(R.string.fuel_title), onClick = { if (fuel.visible) nav.closeFuel() else nav.findFuel() })
+                    }
+                }
+            }
+            if (ui.navigating) {
+                RoundIconButton(Icons.Rounded.ZoomOutMap, stringResource(R.string.map_overview), onClick = { overview = !overview })
+            }
+            if (!ui.navigating) {
+                RoundIconButton(Icons.Rounded.MyLocation, stringResource(R.string.map_recenter), onClick = {
+                    val m = map
+                    if (m != null && me.fixAtMs > 0) {
+                        m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(me.lat, me.lon), 16.0), 600)
+                    }
+                })
+            }
+            if (rainTouchLockEnabled) {
+                RoundIconButton(
+                    icon = if (rainLocked) Icons.Rounded.Lock else Icons.Rounded.WaterDrop,
+                    label = "Rain touch lock",
+                    onClick = onToggleRainLock,
+                )
+            }
+        }
+        // Speed readout sits at the bottom, clear of the map credit, with the limit sign beside it;
+        // on a narrow map parent the two stack so they cannot cover the route panel.
+        if (mapUsesStackedSpeedControls(maxWidth)) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 20.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (speedLimit != null) SpeedLimitSign(speedLimit, size = 64.dp)
+                SpeedChip(speedShown, over = SpeedLimitMath.isOver(speedKmh, speedLimit))
+            }
+        } else {
+            Row(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(start = 12.dp, end = 12.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (speedLimit != null) SpeedLimitSign(speedLimit, size = 64.dp)
+                SpeedChip(speedShown, over = SpeedLimitMath.isOver(speedKmh, speedLimit))
+            }
+        }
+
+        StopConfirmDialog(
+            visible = confirmStop,
+            onConfirm = { confirmStop = false; nav.stopNavigation() },
+            onCancel = { confirmStop = false },
+        )
+
+        // The app's own keyboard: it covers the lower part of the map, never resizes anything.
+        if (typing && !inputLocked) {
+            SearchKeyboard(
+                query = ui.query,
+                onQuery = nav::onQueryChange,
+                onSearch = { typing = false; nav.search() },
+                onClose = { typing = false },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+/** Draws [route] in two parts: the stretch already ridden in grey, the rest ahead in blue. */
+internal fun showRoute(style: Style, route: Route?, progressIndex: Int, progressFraction: Double) {
+    val ahead = style.getSourceAs<GeoJsonSource>(SRC_ROUTE)
+    val done = style.getSourceAs<GeoJsonSource>(SRC_ROUTE_DONE)
+    if (route == null || route.shape.size < 2) {
+        ahead?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+        done?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+        return
+    }
+    val (behind, front) = Geo.splitRoute(route.shape, progressIndex, progressFraction)
+    fun line(points: List<GeoPoint>) = Feature.fromGeometry(LineString.fromLngLats(points.map { Point.fromLngLat(it.lon, it.lat) }))
+    ahead?.setGeoJson(line(front))
+    if (behind.size >= 2) done?.setGeoJson(line(behind))
+    else done?.setGeoJson(FeatureCollection.fromFeatures(emptyList<Feature>()))
+}
+
+/** Draws the previewed alternatives (all but the chosen one) as thin grey lines under the route. */
+internal fun showAlternatives(style: Style, choices: List<Route>, chosen: Route?) {
+    val features = choices.filter { it !== chosen && it.shape.size >= 2 }.map { r ->
+        Feature.fromGeometry(LineString.fromLngLats(r.shape.map { Point.fromLngLat(it.lon, it.lat) }))
+    }
+    style.getSourceAs<GeoJsonSource>(SRC_ROUTE_ALT)?.setGeoJson(FeatureCollection.fromFeatures(features))
+}
+
+internal fun addMapLayers(style: Style, isDay: Boolean = true) {
+    if (!isDay) {
+        // OpenFreeMap's default dark style paints roads nearly #121212 on a #0C0C0C ground,
+        // which turns the night cockpit into a near-black void. Lift land, water, buildings
+        // and road tiers to clear night-navigation contrast before adding route overlays.
+        style.getLayerAs<BackgroundLayer>("background")?.setProperties(backgroundColor("#171C24"))
+        style.getLayerAs<FillLayer>("water")?.setProperties(fillColor("#0F1826"))
+        style.getLayerAs<FillLayer>("landuse_park")?.setProperties(fillColor("#182924"))
+        style.getLayerAs<FillLayer>("building")?.setProperties(fillColor("#202733"), fillOutlineColor("#2C3647"))
+        style.getLayerAs<LineLayer>("highway_path")?.setProperties(lineColor("#2B3444"))
+        style.getLayerAs<LineLayer>("highway_minor")?.setProperties(lineColor("#3A4659"))
+        style.getLayerAs<LineLayer>("highway_major_casing")?.setProperties(lineColor("#263040"))
+        style.getLayerAs<LineLayer>("highway_major_inner")?.setProperties(lineColor("#52627C"))
+        style.getLayerAs<LineLayer>("highway_major_subtle")?.setProperties(lineColor("#404E66"))
+        style.getLayerAs<LineLayer>("highway_motorway_casing")?.setProperties(lineColor("#2A3548"))
+        style.getLayerAs<LineLayer>("highway_motorway_inner")?.setProperties(lineColor("#657896"))
+    }
+    style.addSource(GeoJsonSource(SRC_ROUTE_ALT))
+    style.addLayer(
+        LineLayer("route-alt-line", SRC_ROUTE_ALT).withProperties(
+            lineColor("#8E8E93"), lineWidth(6f), lineOpacity(0.85f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    )
+    style.addSource(GeoJsonSource(SRC_ROUTE_DONE))
+    style.addLayer(
+        LineLayer("route-done-casing", SRC_ROUTE_DONE).withProperties(
+            lineColor("#3A3A3C"), lineWidth(11f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    )
+    style.addLayer(
+        LineLayer("route-done-line", SRC_ROUTE_DONE).withProperties(
+            lineColor("#8E8E93"), lineWidth(7f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    )
+    style.addSource(GeoJsonSource(SRC_ROUTE))
+    style.addLayer(
+        LineLayer("route-casing", SRC_ROUTE).withProperties(
+            lineColor("#06306B"), lineWidth(11f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    )
+    style.addLayer(
+        LineLayer("route-line", SRC_ROUTE).withProperties(
+            lineColor("#0A84FF"), lineWidth(7f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    )
+    style.addSource(GeoJsonSource(SRC_TURN))
+    style.addLayer(
+        LineLayer("route-turn-casing", SRC_TURN).withProperties(
+            lineColor("#0A2A5E"), lineWidth(15f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    )
+    style.addLayer(
+        LineLayer("route-turn-line", SRC_TURN).withProperties(
+            lineColor("#FFFFFF"), lineWidth(10f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND)
+        )
+    )
+    style.addSource(GeoJsonSource(SRC_DEST))
+    style.addLayer(
+        CircleLayer("dest-pin", SRC_DEST).withProperties(
+            circleColor("#FF453A"), circleRadius(9f), circleStrokeColor("#FFFFFF"), circleStrokeWidth(3f)
+        )
+    )
+    style.addSource(GeoJsonSource(SRC_FUEL))
+    style.addLayer(
+        CircleLayer("fuel-pin", SRC_FUEL).withProperties(
+            circleColor("#FF9F0A"), circleRadius(10f), circleStrokeColor("#FFFFFF"), circleStrokeWidth(3f)
+        )
+    )
+    style.addSource(GeoJsonSource(SRC_ME))
+    style.addLayer(
+        CircleLayer("me-halo", SRC_ME).withProperties(
+            circleColor(MarkerStyle.look.value.color),
+            circleRadius(7f),
+            circleStrokeColor("#FFFFFF"),
+            circleStrokeWidth(2.5f),
+        )
+    )
+    style.addImage(ME_ARROW_IMAGE, markerBitmap(MarkerStyle.look.value))
+    style.addLayer(
+        SymbolLayer("me-arrow", SRC_ME).withProperties(
+            iconImage(ME_ARROW_IMAGE),
+            iconSize(0.75f),
+            iconRotate(org.maplibre.android.style.expressions.Expression.coalesce(
+                org.maplibre.android.style.expressions.Expression.toNumber(get("bearing")),
+                org.maplibre.android.style.expressions.Expression.literal(0f),
+            )),
+            iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            iconPitchAlignment(Property.ICON_PITCH_ALIGNMENT_VIEWPORT),
+            iconAllowOverlap(true),
+            iconIgnorePlacement(true),
+        )
+    )
+}
+
+internal const val ME_ARROW_IMAGE = "me-arrow"
+
+// ---- panel pieces -------------------------------------------------------------------------
+
+@Composable
+private fun GlassPanel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(Color(0xE6101114))
+            .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(22.dp))
+            .padding(14.dp)
+    ) { content() }
+}
+
+@Composable
+internal fun SearchPanel(
+    ui: NavUi,
+    locked: Boolean,
+    typing: Boolean,
+    onFocus: () -> Unit,
+    onSearch: () -> Unit,
+    places: List<SavedPlace>,
+    onSelect: (Place) -> Unit,
+    onSave: (Place) -> Unit,
+    onRemovePlace: (SavedPlace) -> Unit,
+    recents: List<Place>,
+    onClearRecents: () -> Unit,
+    onSuggestion: (String) -> Unit,
+    /** Where the driver is, for the distance beside each result; null hides the distances. */
+    here: GeoPoint? = null,
+) {
+    GlassPanel(Modifier.fillMaxWidth().testTag("map-search-panel")) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // The query is typed on the app's own keyboard; this box just shows it and opens the keyboard.
+            Row(
+                modifier = Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
+                    .hapticClickable(enabled = !locked, onClick = onFocus).padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Search, null, tint = DeckColors.Gray, modifier = Modifier.size(26.dp))
+                Box(modifier = Modifier.padding(start = 10.dp).weight(1f)) {
+                    if (ui.query.isEmpty()) Text(stringResource(R.string.where_to), fontSize = 20.sp, color = DeckColors.Gray, maxLines = 1)
+                    else Text(ui.query + if (typing) "▏" else "", fontSize = 20.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (ui.query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier.padding(start = 8.dp).height(64.dp).clip(RoundedCornerShape(14.dp))
+                            .background(if (locked) DeckColors.Gray else DeckColors.Blue)
+                            .pressClickable(enabled = !locked, onClick = onSearch).padding(horizontal = 22.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(stringResource(R.string.search), fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                }
+            }
+            // The query stays pinned; one lazy list below it keeps large result sets cheap and scrollable.
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("map-search-results"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (ui.loading) {
+                    item { Text(stringResource(R.string.route_computing), fontSize = 15.sp, color = DeckColors.Gray) }
+                } else if (ui.searching) {
+                    item { Text(stringResource(R.string.searching), fontSize = 15.sp, color = DeckColors.Gray) }
+                } else if (ui.error != null) {
+                    item { Text(ui.error, fontSize = 15.sp, color = DeckColors.Orange) }
+                } else if (locked) {
+                    item { Text(stringResource(R.string.search_locked), fontSize = 14.sp, color = DeckColors.Orange) }
+                } else if (ui.results.isEmpty() && ui.query.isEmpty()) {
+                    item {
+                        Text(
+                            stringResource(if (places.isEmpty()) R.string.saved_hint else R.string.hint_long_press),
+                            fontSize = 14.sp, color = DeckColors.Gray,
+                        )
+                    }
+                }
+                val suggestion = ui.suggestion
+                if (suggestion != null && ui.results.isEmpty() && !ui.searching) {
+                    item {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
+                                .pressClickable(enabled = !locked, onClick = { onSuggestion(suggestion) }).padding(horizontal = 16.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) { Text(stringResource(R.string.did_you_mean_fmt, suggestion), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = DeckColors.Blue) }
+                    }
+                }
+                if (ui.results.isEmpty() && !ui.loading && !ui.searching && ui.error != null) {
+                    item { Text(stringResource(R.string.hint_long_press), fontSize = 14.sp, color = DeckColors.Gray) }
+                }
+                val resultsFor = ui.resultsFor
+                if (resultsFor != null && ui.results.isNotEmpty()) {
+                    item {
+                        Text(stringResource(R.string.search_results_for_fmt, resultsFor), fontSize = 14.sp, color = DeckColors.Gray)
+                    }
+                }
+                if (ui.results.isEmpty() && !ui.loading) {
+                    item { SavedTiles(places, onGo = onSelect, onRemove = onRemovePlace) }
+                    if (recents.isNotEmpty()) item { RecentTiles(recents, onGo = onSelect, onClear = onClearRecents) }
+                }
+                items(ui.results) { place ->
+                    val saved = places.any { Geo.distance(it.place.point, place.point) < SAVED_SPOT_M }
+                    val saveAction = stringResource(if (saved) R.string.save_place_remove_desc else R.string.save_place_add_desc)
+                    val saveState = stringResource(if (saved) R.string.map_state_on else R.string.map_state_off)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                .hapticClickable(haptic = RideHaptic.Select) { onSelect(place) }.padding(horizontal = 8.dp, vertical = 10.dp)
+                        ) {
+                            Text(place.name, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (place.detail.isNotBlank()) {
+                                Text(place.detail, fontSize = 14.sp, color = DeckColors.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (here != null) {
+                            Text(formatDistance(Geo.distance(here, place.point).toInt()), fontSize = 14.sp, color = DeckColors.Gray, modifier = Modifier.padding(start = 6.dp))
+                        }
+                        Box(
+                            Modifier.size(68.dp).hapticClickable(haptic = RideHaptic.Select) { onSave(place) }
+                                .semantics {
+                                    contentDescription = saveAction
+                                    stateDescription = saveState
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (saved) Icons.Rounded.Star else Icons.Rounded.StarBorder, null,
+                                tint = if (saved) DeckColors.Orange else DeckColors.Gray, modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** How long the clear action keeps the history around for Undo before it really erases it. */
+private const val RECENTS_UNDO_MS = 5_000L
+
+/**
+ * The last chosen destinations as tiles, plus a clear action. Clearing hides the tiles at once and
+ * offers Undo; the history is really erased only if Undo is not tapped within the window.
+ */
+@Composable
+private fun RecentTiles(recents: List<Place>, onGo: (Place) -> Unit, onClear: () -> Unit) {
+    var clearing by remember { mutableStateOf(false) }
+    LaunchedEffect(clearing) {
+        if (clearing) {
+            delay(RECENTS_UNDO_MS)
+            onClear()
+        }
+    }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (clearing) {
+            item {
+                Row(
+                    modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
+                        .padding(start = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(stringResource(R.string.recents_cleared_undo), fontSize = 15.sp, color = DeckColors.Gray)
+                    Box(
+                        modifier = Modifier.size(64.dp).pressClickable(haptic = RideHaptic.Confirm) { clearing = false },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(stringResource(R.string.recents_undo), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = DeckColors.Blue)
+                    }
+                }
+            }
+        } else {
+            items(recents) { place ->
+                Box(
+                    modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp)).background(DeckColors.PanelHigh)
+                        .pressClickable(onClick = { onGo(place) }).padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(place.name, fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            item {
+                Box(
+                    modifier = Modifier.height(64.dp).clip(RoundedCornerShape(14.dp))
+                        .pressClickable(haptic = RideHaptic.Reject) { clearing = true }.padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(stringResource(R.string.recents_clear), fontSize = 15.sp, color = DeckColors.Gray) }
+            }
+        }
+    }
+}
+
+/** Home, work and favorites as big tiles: one tap to route, a visible X opens the remove confirmation. */
+@Composable
+private fun SavedTiles(places: List<SavedPlace>, onGo: (Place) -> Unit, onRemove: (SavedPlace) -> Unit) {
+    var confirm by remember { mutableStateOf<SavedPlace?>(null) }
+    val removeLabel = stringResource(R.string.delete_place_action)
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(places) { sp ->
+            Row(
+                modifier = Modifier.height(68.dp).clip(RoundedCornerShape(16.dp))
+                    .background(DeckColors.PanelHigh)
+                    .hapticClickable(haptic = RideHaptic.Select) { onGo(sp.place) }
+                    .padding(start = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    when (sp.kind) {
+                        PlaceKind.HOME -> Icons.Rounded.Home
+                        PlaceKind.WORK -> Icons.Rounded.Work
+                        PlaceKind.FAVORITE -> Icons.Rounded.Star
+                    },
+                    null, tint = Color.White, modifier = Modifier.size(26.dp),
+                )
+                Column(modifier = Modifier.padding(start = 10.dp).widthIn(max = 130.dp)) {
+                    Text(
+                        savedLabel(sp),
+                        fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    // Home/Work show their address.
+                    val sub = when (sp.kind) { PlaceKind.HOME, PlaceKind.WORK -> sp.place.name; PlaceKind.FAVORITE -> "" }
+                    if (sub.isNotBlank()) {
+                        Text(sub, fontSize = 12.sp, color = Color(0xB3FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                // A visible 64 dp delete target instead of the hidden long press; the removal itself
+                // still needs the confirmation dialog below.
+                Box(
+                    modifier = Modifier.size(64.dp).hapticClickable(haptic = RideHaptic.Reject) { confirm = sp },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Close, removeLabel, tint = DeckColors.Gray, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
+    val pending = confirm
+    if (pending != null) {
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = {
+                Text(stringResource(R.string.delete_place_confirm_title), fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(savedLabel(pending))
+            },
+            confirmButton = {
+                PillButton(
+                    text = stringResource(R.string.delete_place_action),
+                    color = DeckColors.Red,
+                    onClick = {
+                        onRemove(pending)
+                        confirm = null
+                    },
+                    horizontalPadding = 20.dp,
+                    minHeight = 64.dp,
+                    singleLine = true,
+                )
+            },
+            dismissButton = {
+                PillButton(
+                    text = stringResource(R.string.stop_confirm_cancel),
+                    color = DeckColors.PanelHigh,
+                    onClick = { confirm = null },
+                    textColor = Color.White,
+                    horizontalPadding = 20.dp,
+                    minHeight = 64.dp,
+                    singleLine = true,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun savedLabel(sp: SavedPlace): String = when (sp.kind) {
+    PlaceKind.HOME -> stringResource(R.string.saved_home)
+    PlaceKind.WORK -> stringResource(R.string.saved_work)
+    PlaceKind.FAVORITE -> sp.place.name
+}
+
+@Composable
+internal fun SaveChooser(place: Place, onPick: (PlaceKind) -> Unit, onCancel: () -> Unit) {
+    GlassPanel(Modifier.fillMaxWidth().testTag("map-save-chooser")) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(place.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton(stringResource(R.string.saved_home), DeckColors.Blue, { onPick(PlaceKind.HOME) }, Modifier.weight(1f), horizontalPadding = 4.dp)
+                PillButton(stringResource(R.string.saved_work), DeckColors.Blue, { onPick(PlaceKind.WORK) }, Modifier.weight(1f), horizontalPadding = 4.dp)
+                PillButton(stringResource(R.string.saved_favorite), DeckColors.Orange, { onPick(PlaceKind.FAVORITE) }, Modifier.weight(1.3f), horizontalPadding = 4.dp)
+            }
+            PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onCancel, Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+internal fun RouteCard(
+    ui: NavUi,
+    options: RouteOptions,
+    onOptions: (RouteOptions) -> Unit,
+    canOpenExternal: Boolean,
+    saved: Boolean,
+    onSave: () -> Unit,
+    onStart: () -> Unit,
+    onCancel: () -> Unit,
+    onChoose: (Int) -> Unit,
+    onAddStop: () -> Unit,
+    onRemoveStop: (Int) -> Unit,
+    /** Explicit cached-route refresh only; default keeps non-cached callers source-compatible. */
+    onRefreshCached: () -> Unit = {},
+    /** Test seam; production callers use the apps actually installed on this device. */
+    externalNavApps: List<NavApp>? = null,
+) {
+    val route = ui.route ?: return
+    val context = LocalContext.current
+    // PackageManager is a binder query; running it during composition delayed the first preview frame.
+    // The test seam stays synchronous, and production starts with an empty list for one frame.
+    val externalApps = if (externalNavApps != null) {
+        externalNavApps
+    } else {
+        val installed by produceState(initialValue = emptyList<NavApp>(), context) {
+            // A destroyed test/window context must not turn a failed package query into a process
+            // crash inside the composition coroutine: the fallback is an empty list and a Save-only card.
+            value = withContext(Dispatchers.IO) {
+                runCatching { context.installedNavApps() }.getOrDefault(emptyList())
+            }
+        }
+        installed
+    }
+    val debuggable = remember { (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 }
+    var menuOpen by remember { mutableStateOf(false) }
+    val now by rememberNowMs()
+    val eta = DateFormat.getTimeFormat(context).format(Date(now + route.durationS.toLong() * 1000))
+    GlassPanel(Modifier.fillMaxWidth().testTag("map-route-card")) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          // Everything but Start / Cancel scrolls, so the primary actions stay reachable on a short screen.
+          Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(ui.destination?.name.orEmpty(), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val showExternal = externalApps.isNotEmpty() && canOpenExternal
+                if (!showExternal) {
+                    // No external target: keep Save compact instead of turning it into a full-width bar.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        SavePlaceAction(saved, onSave, Modifier.widthIn(min = 88.dp, max = 140.dp))
+                    }
+                } else {
+                    // Full-width action rows give the label its full measured width. A weighted
+                    // side-by-side row can shrink the cell and make an otherwise complete label
+                    // report a visual overflow on narrow test/window widths.
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ExternalNavAction(
+                            apps = externalApps,
+                            destination = ui.destination,
+                            menuOpen = menuOpen,
+                            onOpenMenu = { menuOpen = true },
+                            onDismissMenu = { menuOpen = false },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        SavePlaceAction(saved, onSave, Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            Text(
+                if (ui.loading) stringResource(R.string.route_updating)
+                else "${formatDistance(route.distanceM.toInt())} · ${formatDuration(LocalContext.current, route.durationS.toInt())} · ${stringResource(R.string.arrival_fmt, eta)}",
+                fontSize = 16.sp, color = DeckColors.Gray,
+            )
+            if (ui.cachedPreview) {
+                Text(stringResource(R.string.cached_route_notice), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                val coverageNotice = when (ui.cachedPreviewMapCoverage) {
+                    CachedRouteMapCoverage.UNKNOWN -> R.string.cached_route_coverage_unknown
+                    CachedRouteMapCoverage.BOUNDS_ONLY -> R.string.cached_route_bounds_only
+                    CachedRouteMapCoverage.OUTSIDE_SAVED_BOUNDS -> R.string.cached_route_outside_saved_bounds
+                }
+                // Advisory only: saved-region metadata never proves tiles are stored, so this stays
+                // neutral gray rather than a ready/green state.
+                Text(stringResource(coverageNotice), fontSize = 14.sp, color = DeckColors.Gray)
+                if (ui.cachedPreviewRefreshFailed && !ui.loading) {
+                    Text(stringResource(R.string.cached_route_refresh_failed), fontSize = 14.sp, color = DeckColors.Orange)
+                }
+                if (ui.cachedPreviewStartBlocked && !ui.loading) {
+                    Text(stringResource(R.string.cached_route_needs_refresh), fontSize = 14.sp, color = DeckColors.Orange)
+                }
+                // No duplicate refresh requests while one is in flight; the route stays visible on failure.
+                if (!ui.loading) {
+                    PillButton(
+                        stringResource(R.string.cached_route_refresh), DeckColors.Blue, onRefreshCached,
+                        Modifier.fillMaxWidth().testTag("cached-route-refresh"),
+                        minHeight = 64.dp,
+                    )
+                }
+            }
+            val ahead = ui.stops.drop(ui.stopsPassed)
+            if (ahead.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ahead.forEachIndexed { i, stop ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(14.dp))
+                                .background(DeckColors.PanelHigh)
+                                .padding(start = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${i + 1}. ${stop.name}", fontSize = 17.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            // Deleting a stop belongs to the 64 dp X alone, never to the whole row;
+                            // cached previews stay read-only until they are refreshed.
+                            if (!ui.cachedPreview) {
+                                Box(
+                                    modifier = Modifier.size(64.dp).hapticClickable(haptic = RideHaptic.Reject) { onRemoveStop(i) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Close, stringResource(R.string.remove_stop_desc), tint = DeckColors.Gray, modifier = Modifier.size(24.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (ui.choices.size > 1 && !ui.cachedPreview) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ui.choices.forEachIndexed { i, r ->
+                        val delta = (r.durationS - ui.choices.first().durationS).toInt() / 60
+                        RouteChoiceChip(
+                            duration = formatDuration(context, r.durationS.toInt()),
+                            distance = formatDistance(r.distanceM.toInt()) +
+                                if (i > 0 && delta != 0) " (${if (delta > 0) "+" else ""}$delta)" else "",
+                            selected = r === route,
+                            onClick = { onChoose(i) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+            if (!ui.cachedPreview) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OptionChip(stringResource(R.string.opt_no_highway), options.avoidHighways, { onOptions(options.copy(avoidHighways = !options.avoidHighways)) }, Modifier.weight(1f))
+                    OptionChip(stringResource(R.string.opt_no_toll), options.avoidTolls, { onOptions(options.copy(avoidTolls = !options.avoidTolls)) }, Modifier.weight(1f))
+                }
+            }
+            if (debuggable && !ui.cachedPreview) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OptionChip(stringResource(R.string.debug_sim_1x), false, { DebugSim.start(route, 1); onStart() }, Modifier.weight(1f))
+                    OptionChip(stringResource(R.string.debug_sim_4x), false, { DebugSim.start(route, 4); onStart() }, Modifier.weight(1f))
+                }
+            }
+            if (ahead.size < 3 && canOpenExternal && !ui.cachedPreview) OptionChip(stringResource(R.string.add_stop), false, onAddStop, Modifier.fillMaxWidth())
+          }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val startDisabled = ui.cachedPreviewStartBlocked || ui.cachedRouteNeedsNetwork || (ui.cachedPreview && ui.loading)
+                if (maxWidth >= 200.dp) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (startDisabled) {
+                            CachedStartDisabled(Modifier.weight(2f).testTag("cached-start-disabled"))
+                        } else {
+                            PillButton(stringResource(R.string.start), DeckColors.Green, onStart, Modifier.weight(2f))
+                        }
+                        PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onCancel, Modifier.weight(1f), horizontalPadding = 8.dp)
+                    }
+                } else {
+                    // Very narrow multi-window widths: keep both primary targets >=64 dp and scroll to them
+                    // instead of squeezing the weighted row under the large touch size.
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (startDisabled) {
+                            CachedStartDisabled(Modifier.widthIn(min = 112.dp).testTag("cached-start-disabled"))
+                        } else {
+                            PillButton(stringResource(R.string.start), DeckColors.Green, onStart, Modifier.widthIn(min = 112.dp))
+                        }
+                        PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onCancel, Modifier.widthIn(min = 88.dp), horizontalPadding = 8.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One secondary route action. Its label wraps instead of ellipsizing so a narrow panel or a large
+ * font cannot turn "Başka uygulamada" into an ambiguous prefix; the whole cell stays >=64 dp.
+ */
+@Composable
+private fun RouteAction(
+    label: String,
+    tint: Color,
+    labelTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .defaultMinSize(minWidth = 64.dp, minHeight = 64.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .hapticClickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { content() }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            label,
+            fontSize = 12.sp,
+            color = tint,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().testTag(labelTag),
+        )
+    }
+}
+
+@Composable
+private fun ExternalNavAction(
+    apps: List<NavApp>,
+    destination: Place?,
+    menuOpen: Boolean,
+    onOpenMenu: () -> Unit,
+    onDismissMenu: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    Box(modifier) {
+        RouteAction(
+            label = stringResource(R.string.open_external_label),
+            tint = DeckColors.Gray,
+            labelTag = "map-external-app-label",
+            modifier = Modifier.fillMaxWidth().testTag("map-external-app-action"),
+            onClick = {
+                if (destination != null) {
+                    if (apps.size == 1) context.startExternalNav(apps[0], destination.point.lat, destination.point.lon)
+                    else onOpenMenu()
+                }
+            },
+        ) {
+            Icon(
+                Icons.AutoMirrored.Rounded.OpenInNew,
+                stringResource(R.string.open_external_nav),
+                tint = DeckColors.Gray,
+                modifier = Modifier.size(32.dp),
+            )
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = onDismissMenu) {
+            apps.forEach { app ->
+                DropdownMenuItem(
+                    text = { Text(app.label, fontSize = 20.sp) },
+                    modifier = Modifier.heightIn(min = 64.dp),
+                    onClick = {
+                        onDismissMenu()
+                        destination?.let { context.startExternalNav(app, it.point.lat, it.point.lon) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavePlaceAction(saved: Boolean, onSave: () -> Unit, modifier: Modifier = Modifier) {
+    RouteAction(
+        label = stringResource(if (saved) R.string.save_place_saved else R.string.save_place_label),
+        tint = if (saved) DeckColors.Orange else DeckColors.Gray,
+        labelTag = "map-save-action-label",
+        modifier = modifier.testTag("map-save-action"),
+        onClick = onSave,
+    ) {
+        Icon(
+            if (saved) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+            null,
+            tint = if (saved) DeckColors.Orange else DeckColors.Gray,
+            modifier = Modifier.size(32.dp),
+        )
+    }
+}
+
+/** Real 72 dp disabled Start target: no click action, disabled semantics, no shared PillButton change. */
+@Composable
+private fun CachedStartDisabled(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.defaultMinSize(minHeight = 72.dp).clip(RoundedCornerShape(36.dp))
+            .background(DeckColors.Green.copy(alpha = 0.40f))
+            // One disabled semantics node: no extra Text child activation target and no click/keyboard action.
+            .semantics(mergeDescendants = true) { disabled() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(stringResource(R.string.start), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color.Black.copy(alpha = 0.65f))
+    }
+}
+
+/** Missing/no-route cached trip: an honest notice, no empty false "ready" state and no Start action. */
+@Composable
+internal fun CachedRouteNeedsNetworkNotice(onRetry: (() -> Unit)? = null) {
+    GlassPanel(Modifier.fillMaxWidth().testTag("cached-route-needs-network")) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.cached_route_needs_refresh), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = DeckColors.Orange)
+            // No fake target when the route-owner retry API is not wired.
+            if (onRetry != null) {
+                PillButton(
+                    stringResource(R.string.cached_route_refresh), DeckColors.Blue, onRetry,
+                    Modifier.fillMaxWidth().testTag("cached-route-retry"),
+                    minHeight = 64.dp,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * An alternative-route choice. Duration and distance get their own lines instead of one
+ * ellipsised sentence: three weighted chips on a narrow landscape panel clipped labels such as
+ * "19 dk · 6,1 km (+2)" to an ambiguous "19 dk ...". The chip grows with the font scale, keeps a
+ * 68 dp minimum target and exposes the selected state like the shared OptionChip.
+ */
+@Composable
+private fun RouteChoiceChip(
+    duration: String,
+    distance: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state = stringResource(if (selected) R.string.map_state_on else R.string.map_state_off)
+    Column(
+        modifier = modifier.heightIn(min = 68.dp).clip(RoundedCornerShape(22.dp))
+            .background(if (selected) DeckColors.Blue else DeckColors.PanelHigh)
+            .border(1.dp, if (selected) Color.White else Color(0x26FFFFFF), RoundedCornerShape(22.dp))
+            .semantics { role = Role.Switch; stateDescription = state }
+            .hapticClickable(haptic = RideHaptic.Select, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (selected) {
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+            }
+            Text(
+                duration,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Text(
+            distance,
+            fontSize = 12.sp,
+            lineHeight = 15.sp,
+            color = if (selected) Color(0xE6FFFFFF) else DeckColors.Gray,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** A toggle that reads like a button: filled blue with a check when on. At least 56dp tall. */
+@Composable
+private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val state = stringResource(if (selected) R.string.map_state_on else R.string.map_state_off)
+    Row(
+        modifier = modifier.height(68.dp).clip(RoundedCornerShape(28.dp))
+            .background(if (selected) DeckColors.Blue else DeckColors.PanelHigh)
+            .border(1.dp, if (selected) Color.White else Color(0x26FFFFFF), RoundedCornerShape(28.dp))
+            .semantics { role = Role.Switch; stateDescription = state }
+            .hapticClickable(haptic = RideHaptic.Select, onClick = onClick).padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selected) {
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * Confirmation before ending an active ride or guidance. Both the guiding trip bar and the arrival
+ * card route their stop action through this dialog, including while the input is motion-locked.
+ */
+@Composable
+internal fun StopConfirmDialog(visible: Boolean, onConfirm: () -> Unit, onCancel: () -> Unit) {
+    if (!visible) return
+    AlertDialog(
+        onDismissRequest = onCancel,
+        modifier = Modifier.testTag("stop-confirm-dialog"),
+        title = {
+            Text(stringResource(R.string.stop_confirm_title), fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Text(stringResource(R.string.stop_confirm_message))
+        },
+        confirmButton = {
+            PillButton(
+                text = stringResource(R.string.stop_confirm_action),
+                color = DeckColors.Red,
+                onClick = onConfirm,
+                modifier = Modifier.testTag("stop-confirm"),
+                horizontalPadding = 20.dp,
+                minHeight = 64.dp,
+                singleLine = true,
+            )
+        },
+        dismissButton = {
+            PillButton(
+                text = stringResource(R.string.stop_confirm_cancel),
+                color = DeckColors.PanelHigh,
+                onClick = onCancel,
+                modifier = Modifier.testTag("stop-cancel"),
+                textColor = Color.White,
+                horizontalPadding = 20.dp,
+                minHeight = 64.dp,
+                singleLine = true,
+            )
+        },
+    )
+}
+
+@Composable
+internal fun ArrivedCard(next: Place?, onContinue: () -> Unit, onDone: () -> Unit) {
+    GlassPanel(Modifier.fillMaxWidth().testTag("map-arrived-card")) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                stringResource(if (next != null) R.string.stop_arrived else R.string.arrived),
+                fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White,
+            )
+            if (next != null) {
+                Text(next.name, fontSize = 16.sp, color = DeckColors.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PillButton(stringResource(R.string.continue_trip), DeckColors.Green, onContinue, Modifier.fillMaxWidth())
+                PillButton(stringResource(R.string.finish), DeckColors.PanelHigh, onDone, Modifier.fillMaxWidth())
+            } else {
+                PillButton(stringResource(R.string.ok), DeckColors.Blue, onDone, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+/** Fuel stations around the driver, or along the road ahead while guiding. */
+@Composable
+internal fun FuelPanel(
+    fuel: FuelUi,
+    guiding: Boolean,
+    onGo: (Place) -> Unit,
+    onAddStop: (Place) -> Unit,
+    onRetry: () -> Unit,
+    onClose: () -> Unit,
+    detourStation: Place? = null,
+    detourQuote: DetourQuoteUi? = null,
+    onSelectDetourStation: ((Place) -> Unit)? = null,
+    onCalculateDetour: ((Place) -> Unit)? = null,
+    onCloseDetour: () -> Unit = {},
+    helmetBattery: HelmetBatteryState? = null,
+    helmetTapAction: HelmetTapAction = HelmetTapAction.ONLY_WHEN_DISCONNECTED,
+    onHelmetTap: () -> Unit = {},
+    autoMinimizeSec: Int = 15,
+    remainingFuelKm: Int? = null,
+    reserveLow: Boolean = false,
+    fuelCoffeeDetourEnabled: Boolean = true,
+    rainTouchLockEnabled: Boolean = false,
+    rainLocked: Boolean = false,
+    onToggleRainLock: () -> Unit = {},
+    parkedPin: GeoPoint? = null,
+    onWalkToBike: () -> Unit = {},
+    onDismissParkedPin: () -> Unit = {},
+) {
+    GlassPanel(Modifier.fillMaxWidth().testTag("map-fuel-panel")) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.fuel_title),
+                        fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    )
+                    Text(
+                        stringResource(if (fuel.alongRoute) R.string.fuel_ahead else R.string.fuel_nearby),
+                        fontSize = 14.sp, color = DeckColors.Gray,
+                    )
+                }
+                Box(Modifier.size(68.dp).hapticClickable(onClick = onClose), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.message_dismiss), tint = Color.White, modifier = Modifier.size(28.dp))
+                }
+            }
+            when {
+                fuel.loading -> Text(stringResource(R.string.fuel_searching), fontSize = 15.sp, color = DeckColors.Gray)
+                fuel.error != null -> {
+                    Text(fuel.error, fontSize = 15.sp, color = DeckColors.Orange)
+                    PillButton(stringResource(R.string.retry), DeckColors.Blue, onRetry, Modifier.fillMaxWidth())
+                }
+                else -> LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f, fill = false).testTag("map-fuel-list"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(fuel.stations) { station ->
+                        val namedPlace = station.place.copy(
+                            name = station.place.name.ifBlank { stringResource(R.string.fuel_unnamed) },
+                        )
+                        FuelRow(
+                            station = station,
+                            guiding = guiding,
+                            selected = detourStationKey(detourStation) == detourStationKey(namedPlace),
+                            onSelect = onSelectDetourStation,
+                            onGo = onGo,
+                            onAddStop = onAddStop,
+                            onCalculateDetour = onCalculateDetour,
+                        )
+                    }
+                }
+            }
+            if (detourStation != null && detourQuote != null) {
+                FuelDetourQuote(detourStation, detourQuote, onCloseDetour)
+            }
+        }
+    }
+}
+
+/** Stable UI identity: exact point plus normalized display name. */
+internal fun detourStationKey(place: Place?): String? = place?.let {
+    "%.6f,%.6f".format(Locale.ROOT, it.point.lat, it.point.lon) + "|" + it.name.trim().lowercase(Locale.ROOT)
+}
+
+/** Only the quote belonging to the explicitly selected station may be shown. */
+internal fun detourQuoteForSelection(station: Place?, ui: DetourQuoteUi?): DetourQuoteUi? =
+    ui?.takeIf { detourStationKey(station) != null && detourStationKey(it.station) == detourStationKey(station) }
+
+@Composable
+private fun FuelRow(
+    station: FuelStation,
+    guiding: Boolean,
+    selected: Boolean,
+    onSelect: ((Place) -> Unit)?,
+    onGo: (Place) -> Unit,
+    onAddStop: (Place) -> Unit,
+    onCalculateDetour: ((Place) -> Unit)?,
+) {
+    val name = station.place.name.ifBlank { stringResource(R.string.fuel_unnamed) }
+    val place = station.place.copy(name = name)
+    val detail = listOf(station.place.detail, formatDistance(station.distanceM)).filter { it.isNotBlank() }.joinToString(" · ")
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) Color(0xFF174A7A) else DeckColors.PanelHigh)
+            .semantics { this.selected = selected }
+            .clickable(enabled = onSelect != null) { onSelect?.invoke(place) }
+            .padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, fontSize = 13.sp, color = DeckColors.Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            PillButton(
+                stringResource(if (guiding) R.string.fuel_add_stop else R.string.fuel_go),
+                DeckColors.Orange, { if (guiding) onAddStop(place) else onGo(place) },
+                Modifier.padding(6.dp), horizontalPadding = 14.dp,
+            )
+            if (guiding && selected && onCalculateDetour != null) {
+                PillButton(
+                    stringResource(R.string.detour_calculate), DeckColors.Blue,
+                    { onCalculateDetour(place) },
+                    Modifier.padding(6.dp), horizontalPadding = 12.dp, minHeight = 64.dp, fontSize = 14.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FuelDetourQuote(station: Place, ui: DetourQuoteUi, onClose: () -> Unit) {
+    val quote = ui.quote
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(DeckColors.PanelHigh)
+            .padding(12.dp).testTag("map-detour-quote"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(station.name.ifBlank { stringResource(R.string.fuel_unnamed) }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+        when {
+            ui.loading -> {
+                Text(stringResource(R.string.searching), fontSize = 14.sp, color = DeckColors.Gray)
+                PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onClose, Modifier.fillMaxWidth(), textColor = Color.White, minHeight = 64.dp)
+            }
+            quote?.status == DetourStatus.AVAILABLE -> {
+                Text(
+                    stringResource(
+                        R.string.detour_available_fmt,
+                        detourDistanceLabel(quote.extraDistanceM),
+                        detourDurationLabel(LocalContext.current, quote.extraTimeS),
+                    ),
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold, color = DeckColors.Green,
+                )
+                Text(
+                    stringResource(R.string.detour_snapshot_tolerance, DetourContext.ORIGIN_TOLERANCE_M.toInt()),
+                    fontSize = 13.sp, color = DeckColors.Gray,
+                )
+                PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onClose, Modifier.fillMaxWidth(), textColor = Color.White, minHeight = 64.dp)
+            }
+            quote != null -> {
+                Text(
+                    stringResource(
+                        if (quote.reason == DetourUnavailableReason.MOTION_LOCKED) R.string.detour_stationary_only else R.string.detour_unavailable
+                    ),
+                    fontSize = 14.sp, color = DeckColors.Orange,
+                )
+                PillButton(stringResource(R.string.cancel), DeckColors.PanelHigh, onClose, Modifier.fillMaxWidth(), textColor = Color.White, minHeight = 64.dp)
+            }
+        }
+    }
+}
+
+/** Detour deltas must show real zero, unlike the dashboard's minimum 10 m/1 min display. */
+private fun detourDistanceLabel(meters: Double): String =
+    if (meters <= 0.0) "0 m" else formatDistance(meters.roundToInt())
+
+private fun detourDurationLabel(context: Context, seconds: Double): String =
+    if (seconds <= 0.0) "0 ${context.getString(R.string.unit_minute)}" else formatDuration(context, seconds.roundToInt())
+
+@Composable
+internal fun ManeuverBanner(ui: NavUi) {
+    val route = ui.route ?: return
+    val maneuver = route.maneuvers.getOrNull(ui.maneuverIndex) ?: return
+    val following = route.maneuvers.getOrNull(ui.maneuverIndex + 1)?.takeIf { it.type !in 4..7 && maneuver.lengthM < 400 }
+    val street = maneuver.streetNames.firstOrNull()
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xFF1B6FE0), Color(0xFF0B4FB3))))
+            .padding(16.dp)
+            // A large chosen font can make the full manoeuvre taller than the short panel; keep it readable by scrolling.
+            .verticalScroll(rememberScrollState())
+            .testTag("map-maneuver-banner"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(maneuverIcon(maneuver.type), null, tint = Color.White, modifier = Modifier.size(64.dp))
+                if (maneuver.roundaboutExit > 0) {
+                    Text("${maneuver.roundaboutExit}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+            }
+            Column(modifier = Modifier.padding(start = 14.dp)) {
+                Text(formatDistance(ui.distToNextM), fontSize = 34.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(maneuver.instruction, fontSize = 16.sp, color = Color(0xE6FFFFFF))
+                if (street != null && !maneuver.instruction.contains(street)) {
+                    Text(street, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (maneuver.roundaboutExit > 0) {
+                    Text(stringResource(R.string.roundabout_exit_fmt, maneuver.roundaboutExit), fontSize = 15.sp, color = Color(0xE6FFFFFF))
+                }
+            }
+        }
+        // Distance bar to the manoeuvre: fills up over the last 500 m.
+        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x33FFFFFF))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth((1f - ui.distToNextM / 500f).coerceIn(0f, 1f)).background(Color.White))
+        }
+        if (following != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.then_label), fontSize = 14.sp, color = Color(0xB3FFFFFF))
+                Icon(maneuverIcon(following.type), null, tint = Color.White, modifier = Modifier.padding(horizontal = 8.dp).size(28.dp))
+                Text(following.instruction, fontSize = 14.sp, color = Color(0xE6FFFFFF), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TripBar(ui: NavUi, minimized: Boolean = false, onStop: () -> Unit) {
+    val context = LocalContext.current
+    val now by rememberNowMs()
+    val eta = DateFormat.getTimeFormat(context).format(Date(now + ui.remainingS * 1000L))
+    if (minimized) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xCC121620))
+                .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(50))
+                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "$eta · ${formatDistance(ui.remainingM)}",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (ui.etaDrift) DeckColors.Orange else Color.White,
+                maxLines = 1,
+                softWrap = false,
+            )
+            PillButton(stringResource(R.string.finish), DeckColors.Red, onStop, minHeight = 36.dp, fontSize = 13.sp, horizontalPadding = 14.dp)
+        }
+    } else {
+        GlassPanel(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(eta, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = if (ui.etaDrift) DeckColors.Orange else Color.White)
+                    Text("${formatDuration(LocalContext.current, ui.remainingS)} · ${formatDistance(ui.remainingM)}", fontSize = 15.sp, color = DeckColors.Gray)
+                }
+                PillButton(stringResource(R.string.finish), DeckColors.Red, onStop)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParkedPinPill(
+    onWalkToBike: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xCC1B2230))
+            .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50))
+            .clickable(onClick = onWalkToBike)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(Icons.Rounded.Place, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+        Text("Parked Pin", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+        Icon(
+            Icons.Rounded.Close,
+            contentDescription = "Dismiss parked pin",
+            tint = DeckColors.Gray,
+            modifier = Modifier.size(16.dp).clickable(onClick = onDismiss),
+        )
+    }
+}
+
+@Composable
+private fun Chip(text: String, color: Color) {
+    Box(
+        Modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xE6101114))
+            // Long provider/voice text stays complete (and in semantics); the bounded chip scrolls instead of
+            // eliding it, and it stays a passive status label with no new action.
+            .heightIn(max = 140.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .testTag("map-status-chip"),
+    ) {
+        // A changing reroute/error line: announce it once when it appears, never on every frame.
+        // Keep the live region on the text, not merged into the chip: merging would make the
+        // semantics node report the full unclipped text height instead of the 140 dp viewport.
+        Text(
+            text, fontSize = 15.sp, color = color, fontWeight = FontWeight.Medium,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+/**
+ * One status line under the map panel: a re-route in flight wins, then the degraded-guidance note,
+ * then any other error. During guidance the error always shows; while idle it shows whenever the
+ * panel on screen has no error line of its own (search prints it inside the panel).
+ */
+@Composable
+internal fun MapStatusChips(
+    rerouting: Boolean,
+    degraded: Boolean,
+    error: String?,
+    navigating: Boolean,
+    /** True when the idle panels without their own error line (preview, chooser, fuel) are showing. */
+    idleError: Boolean = false,
+) {
+    when {
+        rerouting -> Chip(stringResource(R.string.rerouting_chip), DeckColors.Orange)
+        degraded -> Chip(stringResource(R.string.reroute_unavailable_chip), DeckColors.Red)
+        error != null && (navigating || idleError) -> Chip(error, DeckColors.Orange)
+    }
+}
+
+@Composable
+private fun RoundIconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier.size(68.dp).clip(CircleShape).background(Color(0xE6101114))
+            .border(1.dp, Color(0x26FFFFFF), CircleShape).hapticClickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, description, tint = Color.White, modifier = Modifier.size(28.dp)) }
+}
+
+@Composable
+internal fun SpeedChip(shown: Int?, over: Boolean) {
+    val value = if (shown != null) Units.speed(shown).toString() else "--"
+    val unit = stringResource(if (Units.miles) R.string.speed_unit_mph else R.string.speed_unit)
+    val description = stringResource(R.string.speed_readout_desc, value, unit)
+    val overState = stringResource(R.string.speed_over_state)
+    Column(
+        modifier = Modifier.size(72.dp).clip(CircleShape).background(Color(0xE6101114)).border(1.dp, Color(0x26FFFFFF), CircleShape)
+            // The number and unit are one readout for TalkBack, not two separate labels.
+            .clearAndSetSemantics {
+                contentDescription = description
+                if (over) stateDescription = overState
+            },
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // The 72 dp circle has a fixed budget: both lines follow the font scale only up to 115%,
+        // so a 200% font cannot clip them inside the circle.
+        Text(value, fontSize = cappedSp(26f, maxScale = 1.15f), fontWeight = FontWeight.Bold, color = if (shown == null) DeckColors.Gray else if (over) DeckColors.Red else Color.White)
+        Text(unit, fontSize = cappedSp(11f, maxScale = 1.15f), color = DeckColors.Gray)
+    }
+}
+
+fun formatDistance(meters: Int): String = Units.distance(meters)
+
+fun formatDuration(context: Context, seconds: Int): String {
+    val minutes = (seconds + 30) / 60
+    val h = context.getString(R.string.unit_hour)
+    val m = context.getString(R.string.unit_minute)
+    return if (minutes >= 60) "${minutes / 60} $h ${"%02d".format(minutes % 60)} $m" else "${maxOf(minutes, 1)} $m"
+}
+
+/** Swaps the position marker image in place when the driver picks another look. */
+@Composable
+internal fun MarkerRefresh(map: MapLibreMap?, styleReady: Boolean) {
+    val look by MarkerStyle.look.collectAsStateWithLifecycle()
+    LaunchedEffect(map, styleReady, look) {
+        val style = map?.style?.takeIf { styleReady } ?: return@LaunchedEffect
+        style.addImage(ME_ARROW_IMAGE, markerBitmap(look), false)
+        style.getLayerAs<CircleLayer>("me-halo")?.setProperties(circleColor(look.color))
+    }
+}
